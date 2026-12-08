@@ -257,22 +257,6 @@ python swarmroute.py
 
 ---
 
-## License
-
-MIT — Use freely, modify, distribute.
-
----
-
-## Contributing
-
-1. Fork
-2. Create feature branch
-3. Add tests for new behavior
-4. Ensure `pytest -q` and `mypy .` pass
-5. PR
-
----
-
 ## Acknowledgments
 
 - [OpenRouter](https://openrouter.ai) for the unified API
