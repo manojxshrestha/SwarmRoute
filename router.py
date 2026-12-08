@@ -303,6 +303,12 @@ class SwarmRouter:
                     )
                 return outcome
 
+            # Check for successful key rotation - retry immediately without counting attempt
+            if isinstance(outcome, ProviderError) and outcome.message == "key_rotated":
+                # Key was rotated, retry immediately with new key (don't count as failed attempt)
+                attempts -= 1  # Undo the attempt increment
+                continue
+
             failures.append(
                 CompletionFailure(
                     provider=choice.provider,
@@ -569,8 +575,13 @@ class SwarmRouter:
                 # Try to rotate to next key
                 if provider._rotate_key():
                     log.info("Rotated to next OpenRouter key after %s on %s", err.type, model.namespaced_id)
-                    # Don't record as provider failure - we're retrying with new key
-                    return
+                    # Signal successful rotation - caller should retry immediately without counting attempt
+                    return ProviderError(
+                        type=ErrorType.RATE_LIMIT_ACCOUNT,
+                        message="key_rotated",
+                        provider_wide=False,
+                        raw=err.raw,
+                    )
                 else:
                     log.warning("All OpenRouter keys exhausted after %s", err.type)
 
