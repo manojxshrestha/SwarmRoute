@@ -244,17 +244,15 @@ pytest tests/test_api.py -v
 ## Development
 
 ```bash
-# Install dev deps
+# Create and activate virtual environment
+python3 -m venv .venv
+source .venv/bin/activate
+
+# Install dependencies
 pip install -r requirements.txt
 
 # Run server manually
 python swarmroute.py
-
-# Type check
-mypy .
-
-# Format
-ruff format .
 ```
 
 ---
