@@ -9,12 +9,12 @@ SwarmRoute can route across **7 free-tier providers**: OpenRouter, Requesty, Vaa
 | Provider | Official site | API key / dashboard | API base URL | SwarmRoute environment variables | Full docs |
 |---|---|---|---|---|---|
 | **OpenRouter** | [openrouter.ai](https://openrouter.ai) | [Keys](https://openrouter.ai/settings/keys) · [Credits](https://openrouter.ai/settings/credits) | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY_1`, `_2`, ... (legacy `OPENROUTER_API_KEY` supported) | [openrouter.md](openrouter.md) |
-| **Requesty** | [requesty.ai](https://requesty.ai) | [API keys](https://app.requesty.ai/api-keys) · [Sign up](https://app.requesty.ai/sign-up) | `https://router.requesty.ai/v1` | `REQUESTY_API_KEY` | [requesty.md](requesty.md) |
-| **Vaaya** | [vaaya.ai](https://vaaya.ai) | [API keys](https://vaaya.ai/api-keys) · [Free LLM API](https://vaaya.ai/free-llm-api) | `https://vaaya.ai/api/llm/v1` | `VAAYA_API_KEY` | [vaaya.md](vaaya.md) |
-| **Groq** | [groq.com](https://groq.com) | [Groq Console keys](https://console.groq.com/keys) | `https://api.groq.com/openai/v1` | `GROQ_API_KEY` | [groq.md](groq.md) |
-| **Gemini** | [ai.google.dev](https://ai.google.dev) | [Google AI Studio API key](https://aistudio.google.com/apikey) | `https://generativelanguage.googleapis.com/v1beta/openai` (SwarmRoute also uses native `/v1beta/models` discovery) | `GEMINI_API_KEY` | [gemini.md](gemini.md) |
-| **Cloudflare Workers AI** | [cloudflare.com](https://www.cloudflare.com) | [Workers AI dashboard](https://dash.cloudflare.com/?to=/:account/ai/workers-ai) · [API tokens](https://dash.cloudflare.com/profile/api-tokens) | `https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1` | `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` | [cloudflare.md](cloudflare.md) |
-| **Zabio** | [zabio.ai](https://zabio.ai) | [app.zabio.ai](https://app.zabio.ai) → API keys · [Quickstart](https://zabio.ai/docs/core/quickstart) | `https://api.zabio.ai/v1` | `ZABIO_API_KEY` | [zabio.md](zabio.md) |
+| **Requesty** | [requesty.ai](https://requesty.ai) | [API keys](https://app.requesty.ai/api-keys) · [Sign up](https://app.requesty.ai/sign-up) | `https://router.requesty.ai/v1` | `REQUESTY_API_KEY_1`, `_2`, ... (legacy `REQUESTY_API_KEY` supported) | [requesty.md](requesty.md) |
+| **Vaaya** | [vaaya.ai](https://vaaya.ai) | [API keys](https://vaaya.ai/api-keys) · [Free LLM API](https://vaaya.ai/free-llm-api) | `https://vaaya.ai/api/llm/v1` | `VAAYA_API_KEY_1`, `_2`, ... (legacy `VAAYA_API_KEY` supported) | [vaaya.md](vaaya.md) |
+| **Groq** | [groq.com](https://groq.com) | [Groq Console keys](https://console.groq.com/keys) | `https://api.groq.com/openai/v1` | `GROQ_API_KEY_1`, `_2`, ... (legacy `GROQ_API_KEY` supported) | [groq.md](groq.md) |
+| **Gemini** | [ai.google.dev](https://ai.google.dev) | [Google AI Studio API key](https://aistudio.google.com/apikey) | `https://generativelanguage.googleapis.com/v1beta/openai` (SwarmRoute also uses native `/v1beta/models` discovery) | `GEMINI_API_KEY_1`, `_2`, ... (legacy `GEMINI_API_KEY` supported) | [gemini.md](gemini.md) |
+| **Cloudflare Workers AI** | [cloudflare.com](https://www.cloudflare.com) | [Workers AI dashboard](https://dash.cloudflare.com/?to=/:account/ai/workers-ai) · [API tokens](https://dash.cloudflare.com/profile/api-tokens) | `https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1` | `CLOUDFLARE_API_TOKEN_1`, `_2`, ... + `CLOUDFLARE_ACCOUNT_ID` (legacy `CLOUDFLARE_API_TOKEN` supported) | [cloudflare.md](cloudflare.md) |
+| **Zabio** | [zabio.ai](https://zabio.ai) | [app.zabio.ai](https://app.zabio.ai) → API keys · [Quickstart](https://zabio.ai/docs/core/quickstart) | `https://api.zabio.ai/v1` | `ZABIO_API_KEY_1`, `_2`, ... (legacy `ZABIO_API_KEY` supported) | [zabio.md](zabio.md) |
 
 ## Free-tier limits and reset times
 
@@ -61,14 +61,28 @@ Use `GET /v1/models` to get the current live list for your configured keys.
 SWARM_PROVIDERS=openrouter,requesty,gemini,groq,cloudflare,vaaya,zabio
 
 # Only configure the providers you actually use.
+# All providers support numbered keys (PROVIDER_KEY_1, _2, ...) for multi-key rotation.
 OPENROUTER_API_KEY_1=sk-or-v1-...
-REQUESTY_API_KEY=...
-VAAYA_API_KEY=...
-GROQ_API_KEY=gsk_...
-GEMINI_API_KEY=...
-CLOUDFLARE_API_TOKEN=...
+# OPENROUTER_API_KEY_2=sk-or-v1-...
+
+REQUESTY_API_KEY_1=rqst_...
+# REQUESTY_API_KEY_2=rqst_...
+
+VAAYA_API_KEY_1=vaay_...
+# VAAYA_API_KEY_2=vaay_...
+
+GROQ_API_KEY_1=gsk_...
+# GROQ_API_KEY_2=gsk_...
+
+GEMINI_API_KEY_1=...
+# GEMINI_API_KEY_2=...
+
+CLOUDFLARE_API_TOKEN_1=...
+# CLOUDFLARE_API_TOKEN_2=...
 CLOUDFLARE_ACCOUNT_ID=...
-ZABIO_API_KEY=...
+
+ZABIO_API_KEY_1=zb_live_...
+# ZABIO_API_KEY_2=zb_live_...
 ```
 
 Notes:
@@ -78,19 +92,20 @@ Notes:
 - Cloudflare additionally requires `CLOUDFLARE_ACCOUNT_ID`.
 - Keep `SWARM_FREE_ONLY=true` to enforce free-only exposure and routing.
 - Never commit `.env`; keep it at mode `600`.
+- **Legacy single-key format still works**: `OPENROUTER_API_KEY=key1,key2` (comma-separated) or single `REQUESTY_API_KEY=...` are still supported for backward compatibility.
 
 ## Provider API key rotation and failover
 
 | Error type | Typical HTTP status | SwarmRoute behavior |
 |---|---|---|
-| Account-level rate limit (`RATE_LIMIT_ACCOUNT`) | 429 | Cool the failed key, try the next configured key for the same model; if all keys are exhausted, cool down the provider and fail over. |
-| Authentication (`AUTH`) | 401 | Cool the failed key 5 minutes by default and try the next key; disable the provider if no usable key remains. |
-| Credits/balance (`CREDITS`) | 402 | Cool the failed key 5 minutes by default and rotate; disable the provider if all keys fail. |
+| Account-level rate limit (`RATE_LIMIT_ACCOUNT`) | 429 | **Rotate to next key immediately** (no persistent cooldown); failed key skipped for this cycle only. If all keys exhausted, cool provider and fail over. |
+| Authentication (`AUTH`) | 401 | **Rotate to next key immediately** (no persistent cooldown); failed key skipped for this cycle only. Disable provider if no usable key remains. |
+| Credits/balance (`CREDITS`) | 402 | **Rotate to next key immediately** (no persistent cooldown); failed key skipped for this cycle only. Disable provider if all keys fail. |
 | Model-level rate limit (`RATE_LIMIT_MODEL`) | 429 | Cool the model and try a different eligible model. |
 | Provider-wide rate limit | 429/5xx | Cool the provider using `Retry-After` or the configured provider cooldown and continue with the next provider/model. |
 | Context length or unsupported tools | 400 | Try a different compatible model; tool requirements are enforced for subsequent attempts. |
 
-Only OpenRouter currently supports multiple keys per provider in SwarmRoute. The other providers take one key each; SwarmRoute still fails over between models/providers when they are rate-limited.
+**All 7 providers support multi-key rotation** via numbered environment variables (`PROVIDER_KEY_1`, `PROVIDER_KEY_2`, ...). When a key hits an account-level error, SwarmRoute rotates to the next key immediately with no persistent cooldown — the failed key is skipped for the current rotation cycle only and becomes eligible again naturally as other keys are used in subsequent requests.
 
 ## Free-model data policies
 

@@ -33,6 +33,11 @@ SUPPORTED_PROVIDERS: dict[str, str] = {
     "zabio": "ZABIO_API_KEY",
 }
 
+# Providers that support multi-key rotation (numbered env vars: PROVIDER_KEY_1, _2, ...)
+MULTI_KEY_PROVIDERS: frozenset[str] = frozenset(
+    {"openrouter", "requesty", "vaaya", "groq", "gemini", "cloudflare", "zabio"}
+)
+
 
 class ConfigError(ValueError):
     """Raised when SwarmRoute cannot start with the given configuration."""
@@ -115,27 +120,38 @@ class Settings(BaseSettings):
         return value
 
     @model_validator(mode="after")
-    def _collect_openrouter_keys(self) -> "Settings":
+    def _collect_all_provider_keys(self) -> "Settings":
         """
-        Collect OPENROUTER_API_KEY_1, _2, _3... from environment into a private list.
-        This runs after field validation so .env file has been loaded into os.environ.
+        Collect PROVIDER_KEY_1, _2, _3... from environment for all multi-key providers.
+        Runs after field validation so .env file has been loaded into os.environ.
         """
-        keys = []
-        for i in range(1, 100):  # reasonable upper bound
-            key = os.environ.get(f"OPENROUTER_API_KEY_{i}")
-            if key:
-                key = key.strip().strip('"').strip("'")
-                if key:
-                    keys.append(key)
-            elif i == 1:
-                # No numbered keys found, will fall back to legacy in openrouter_keys property
-                break
-            else:
-                break
+        # Map provider name to its base env var name (without _N suffix)
+        provider_env_map: dict[str, str] = {
+            "openrouter": "OPENROUTER_API_KEY",
+            "requesty": "REQUESTY_API_KEY",
+            "vaaya": "VAAYA_API_KEY",
+            "groq": "GROQ_API_KEY",
+            "gemini": "GEMINI_API_KEY",
+            "cloudflare": "CLOUDFLARE_API_TOKEN",
+            "zabio": "ZABIO_API_KEY",
+        }
 
-        if keys:
-            # Store in a private attribute for the property to use
-            self._openrouter_keys = keys
+        for provider, base_env in provider_env_map.items():
+            if provider not in MULTI_KEY_PROVIDERS:
+                continue
+            keys = []
+            for i in range(1, 100):
+                key = os.environ.get(f"{base_env}_{i}")
+                if key:
+                    key = key.strip().strip('"').strip("'")
+                    if key:
+                        keys.append(key)
+                elif i == 1:
+                    break
+                else:
+                    break
+            if keys:
+                setattr(self, f"_{provider}_keys", keys)
         return self
 
     @field_validator("swarm_port")
@@ -182,39 +198,42 @@ class Settings(BaseSettings):
         """Model references for PINNED mode, as written by the user."""
         return [m.strip() for m in self.swarm_preferred_models.split(",") if m.strip()]
 
-    @property
-    def openrouter_keys(self) -> list[str]:
+    def provider_keys(self, provider: str) -> list[str]:
         """
-        All configured OpenRouter API keys in priority order.
+        All configured API keys for a provider in priority order.
 
         Sources (in order):
-        1. Numbered keys: OPENROUTER_API_KEY_1, OPENROUTER_API_KEY_2, ... (from model_validator)
-        2. Legacy single key: OPENROUTER_API_KEY
-        3. Comma-separated fallback (legacy): OPENROUTER_API_KEY="key1,key2"
+        1. Numbered keys: PROVIDER_KEY_1, PROVIDER_KEY_2, ... (from model_validator)
+        2. Legacy single key: PROVIDER_KEY
+        3. Comma-separated fallback (legacy): PROVIDER_KEY="key1,key2"
         """
         # 1. Numbered keys collected by model_validator
-        keys = getattr(self, "_openrouter_keys", None)
+        keys = getattr(self, f"_{provider}_keys", None)
         if keys:
             return keys
 
         # 2. Legacy single key (if no numbered keys)
-        if self.openrouter_api_key:
+        env_name = SUPPORTED_PROVIDERS.get(provider)
+        if env_name is None:
+            return []
+        legacy_key = getattr(self, env_name.lower(), None)
+        if legacy_key:
             # Check if it's comma-separated (legacy multi-key format)
-            if "," in self.openrouter_api_key:
-                return [k.strip() for k in self.openrouter_api_key.split(",") if k.strip()]
-            return [self.openrouter_api_key]
+            if "," in legacy_key:
+                return [k.strip() for k in legacy_key.split(",") if k.strip()]
+            return [legacy_key]
 
         return []
 
+    @property
+    def openrouter_keys(self) -> list[str]:
+        """Backward-compatible property for OpenRouter keys."""
+        return self.provider_keys("openrouter")
+
     def api_key_for(self, provider: str) -> str | None:
         """Primary key for a provider (first in rotation order)."""
-        if provider == "openrouter":
-            keys = self.openrouter_keys
-            return keys[0] if keys else None
-        env_name = SUPPORTED_PROVIDERS.get(provider)
-        if env_name is None:
-            return None
-        return getattr(self, env_name.lower(), None)
+        keys = self.provider_keys(provider)
+        return keys[0] if keys else None
 
     @property
     def is_localhost(self) -> bool:
@@ -238,28 +257,23 @@ class Settings(BaseSettings):
             )
 
         # Validate keys for every enabled provider.
-        if "openrouter" in names:
-            keys = self.openrouter_keys
-            if not keys:
-                raise ConfigError(
-                    "No OpenRouter API keys configured. Set OPENROUTER_API_KEY_1 (and optionally _2, _3...), "
-                    "or legacy OPENROUTER_API_KEY."
-                )
-            for i, key in enumerate(keys, 1):
-                if not key.startswith("sk-or-"):
-                    log.warning(
-                        "OpenRouter key #%d does not start with 'sk-or-'. "
-                        "Check you pasted a current OpenRouter key.", i
-                    )
-
         for name in names:
-            if name == "openrouter":
-                continue
-            if not self.api_key_for(name):
+            keys = self.provider_keys(name)
+            if not keys:
                 env_name = SUPPORTED_PROVIDERS[name]
+                suffix = " (or legacy single key)" if name != "cloudflare" else ""
                 raise ConfigError(
-                    f"No {name} API key configured. Set {env_name} or remove {name} from SWARM_PROVIDERS."
+                    f"No {name} API key configured. Set {env_name}_1 (and optionally _2, _3...){suffix}, "
+                    f"or remove {name} from SWARM_PROVIDERS."
                 )
+            # Warn for OpenRouter keys not starting with sk-or-
+            if name == "openrouter":
+                for i, key in enumerate(keys, 1):
+                    if not key.startswith("sk-or-"):
+                        log.warning(
+                            "OpenRouter key #%d does not start with 'sk-or-'. "
+                            "Check you pasted a current OpenRouter key.", i
+                        )
 
         if "cloudflare" in names and not self.cloudflare_account_id:
             raise ConfigError(
@@ -287,6 +301,7 @@ class Settings(BaseSettings):
 
     def redacted(self) -> dict[str, object]:
         """Safe snapshot for logs and debugging. Never includes raw secrets."""
+        key_counts = {n: len(self.provider_keys(n)) for n in self.providers}
         return {
             "providers": self.providers,
             "host": self.swarm_host,
@@ -301,7 +316,7 @@ class Settings(BaseSettings):
             "model_refresh_s": self.swarm_model_refresh_seconds,
             "db_path": self.swarm_db_path,
             "client_auth": bool(self.swarm_client_api_key),
-            "openrouter_key_count": len(self.openrouter_keys),
+            "key_counts": key_counts,
             "cloudflare_account_configured": bool(self.cloudflare_account_id),
             "keys_configured": {n: bool(self.api_key_for(n)) for n in self.providers},
         }

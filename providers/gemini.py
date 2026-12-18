@@ -36,7 +36,7 @@ class GeminiProvider(OpenAICompatibleProvider):
     async def list_models(self) -> list[ModelInfo]:
         body = await self._discover_json(
             self.native_models_url,
-            headers={"x-goog-api-key": self.api_key},
+            headers={"x-goog-api-key": self.current_key},
             use_default_auth=False,
         )
         data = body.get("models", []) if isinstance(body, dict) else []

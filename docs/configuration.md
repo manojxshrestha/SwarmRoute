@@ -13,15 +13,17 @@ chmod 600 .env
 |---|---|---|
 | `SWARM_PROVIDERS` | Comma-separated list of enabled providers in priority order. Supported: `openrouter`, `requesty`, `vaaya`, `groq`, `gemini`, `cloudflare`, `zabio`. | `openrouter` |
 | `OPENROUTER_API_KEY_1`, `OPENROUTER_API_KEY_2`, ... | OpenRouter keys in rotation priority order. The legacy single `OPENROUTER_API_KEY` (or comma-separated legacy value) is still supported. | Required if `openrouter` is enabled |
-| `REQUESTY_API_KEY` | Requesty API key. | Required if `requesty` is enabled |
-| `VAAYA_API_KEY` | Vaaya API key. | Required if `vaaya` is enabled |
-| `GROQ_API_KEY` | Groq API key. | Required if `groq` is enabled |
-| `GEMINI_API_KEY` | Google Gemini API key. | Required if `gemini` is enabled |
-| `CLOUDFLARE_API_TOKEN` | Cloudflare API token with Workers AI access. | Required if `cloudflare` is enabled |
+| `REQUESTY_API_KEY_1`, `REQUESTY_API_KEY_2`, ... | Requesty keys in rotation priority order. Legacy single `REQUESTY_API_KEY` is still supported. | Required if `requesty` is enabled |
+| `VAAYA_API_KEY_1`, `VAAYA_API_KEY_2`, ... | Vaaya keys in rotation priority order. Legacy single `VAAYA_API_KEY` is still supported. | Required if `vaaya` is enabled |
+| `GROQ_API_KEY_1`, `GROQ_API_KEY_2`, ... | Groq keys in rotation priority order. Legacy single `GROQ_API_KEY` is still supported. | Required if `groq` is enabled |
+| `GEMINI_API_KEY_1`, `GEMINI_API_KEY_2`, ... | Google Gemini keys in rotation priority order. Legacy single `GEMINI_API_KEY` is still supported. | Required if `gemini` is enabled |
+| `CLOUDFLARE_API_TOKEN_1`, `CLOUDFLARE_API_TOKEN_2`, ... | Cloudflare API tokens with Workers AI access in rotation priority order. Legacy single `CLOUDFLARE_API_TOKEN` is still supported. | Required if `cloudflare` is enabled |
 | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare account ID for the Workers AI endpoint. | Required if `cloudflare` is enabled |
-| `ZABIO_API_KEY` | Zabio API key (`zb_live_...`). | Required if `zabio` is enabled |
+| `ZABIO_API_KEY_1`, `ZABIO_API_KEY_2`, ... | Zabio keys in rotation priority order (`zb_live_...`). Legacy single `ZABIO_API_KEY` is still supported. | Required if `zabio` is enabled |
 
 See the [Provider Guide](providers/README.md) for key creation pages, official documentation, free-tier limits, and reset times.
+
+> **All 7 providers support multi-key rotation** via numbered environment variables (`PROVIDER_KEY_1`, `PROVIDER_KEY_2`, ...). When a key hits an account-level error (rate limit, auth, credits), SwarmRoute rotates to the next key immediately. No persistent cooldown is set — the failed key is skipped for the current rotation cycle only and becomes eligible again naturally as other keys are used.
 
 ## Server settings
 
@@ -101,16 +103,34 @@ Provider-specific account-wide detection:
 ```bash
 SWARM_PROVIDERS=openrouter,requesty,gemini,groq,cloudflare,vaaya,zabio
 
+# OpenRouter (numbered keys, priority order)
 OPENROUTER_API_KEY_1=sk-or-v1-replace-me
 # OPENROUTER_API_KEY_2=sk-or-v1-replace-me
 
-REQUESTY_API_KEY=replace-me
-VAAYA_API_KEY=replace-me
-GROQ_API_KEY=gsk_replace-me
-GEMINI_API_KEY=replace-me
-CLOUDFLARE_API_TOKEN=replace-me
+# Requesty (numbered keys)
+REQUESTY_API_KEY_1=rqst_replace-me
+# REQUESTY_API_KEY_2=rqst_replace-me
+
+# Vaaya (numbered keys)
+VAAYA_API_KEY_1=vaay_replace-me
+# VAAYA_API_KEY_2=vaay_replace-me
+
+# Groq (numbered keys)
+GROQ_API_KEY_1=gsk_replace-me
+# GROQ_API_KEY_2=gsk_replace-me
+
+# Gemini (numbered keys)
+GEMINI_API_KEY_1=replace-me
+# GEMINI_API_KEY_2=replace-me
+
+# Cloudflare Workers AI (numbered tokens)
+CLOUDFLARE_API_TOKEN_1=replace-me
+# CLOUDFLARE_API_TOKEN_2=replace-me
 CLOUDFLARE_ACCOUNT_ID=replace-me
-ZABIO_API_KEY=zb_live_replace-me
+
+# Zabio (numbered keys)
+ZABIO_API_KEY_1=zb_live_replace-me
+# ZABIO_API_KEY_2=zb_live_replace-me
 
 SWARM_HOST=127.0.0.1
 SWARM_PORT=20180
@@ -121,3 +141,5 @@ SWARM_DB_PATH=swarmroute.sqlite3
 ```
 
 Do not use the placeholder values above in production; they are only structure examples. Keep the real `.env` file private (`chmod 600 .env`) and gitignored.
+
+> **Legacy single-key format still works**: `OPENROUTER_API_KEY=key1,key2` (comma-separated) or single `REQUESTY_API_KEY=...` are still supported for backward compatibility.

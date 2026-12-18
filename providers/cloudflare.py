@@ -8,6 +8,7 @@ models available on the Workers AI free plan.
 
 from __future__ import annotations
 
+import httpx
 from typing import Any
 
 from core.config import Settings
@@ -40,10 +41,12 @@ class CloudflareProvider(OpenAICompatibleProvider):
 
     def __init__(
         self,
-        api_key: str,
-        account_id: str,
+        api_keys: list[str] | None = None,
+        api_key: str | None = None,
+        account_id: str = "",
         request_timeout_seconds: float = 120.0,
         connect_timeout_seconds: float = 10.0,
+        clients: list[httpx.AsyncClient] | None = None,
         client: Any = None,
     ) -> None:
         account = (account_id or "").strip()
@@ -53,24 +56,27 @@ class CloudflareProvider(OpenAICompatibleProvider):
         self.catalog_url = (
             f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/models/search?per_page=200"
         )
+        base_url = f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1"
         super().__init__(
+            api_keys=api_keys,
             api_key=api_key,
-            base_url=f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1",
+            base_url=base_url,
             request_timeout_seconds=request_timeout_seconds,
             connect_timeout_seconds=connect_timeout_seconds,
+            clients=clients,
             client=client,
         )
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "CloudflareProvider":
-        key = settings.api_key_for(cls.name)
+        keys = settings.provider_keys(cls.name)
         account_id = settings.cloudflare_account_id
-        if not key:
+        if not keys:
             raise ValueError("Cloudflare API token is not configured")
         if not account_id:
             raise ValueError("Cloudflare account ID is not configured")
         return cls(
-            api_key=key,
+            api_keys=keys,
             account_id=account_id,
             request_timeout_seconds=settings.swarm_request_timeout_seconds,
             connect_timeout_seconds=settings.swarm_connect_timeout_seconds,

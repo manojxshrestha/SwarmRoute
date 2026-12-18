@@ -153,9 +153,15 @@ class OpenRouterProvider(Provider):
         return False  # All keys are in cooldown
 
     def set_key_cooldown(self, key_index: int, seconds: float) -> None:
-        """Put a specific key in cooldown."""
-        self._key_cooldowns[key_index] = time.time() + seconds
-        log.warning("OpenRouter key #%d cooled down for %.0fs", key_index + 1, seconds)
+        """
+        No-op: intentionally do NOT set a timed cooldown on the failed key.
+        
+        Rotation logic in rotate_key() already skips the failed key for this cycle
+        (via the `exclude` parameter). By not setting a persistent cooldown, the key
+        becomes eligible again on the next full rotation cycle, allowing natural
+        "cooling" as other keys are used in between.
+        """
+        pass  # Key will be skipped for this rotation only; no persistent cooldown
 
     def key_rotation_wait_seconds(self) -> float | None:
         """Seconds until the earliest cooled-down key becomes usable again."""

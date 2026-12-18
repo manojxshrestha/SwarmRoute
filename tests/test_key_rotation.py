@@ -455,25 +455,35 @@ async def test_stream_all_keys_exhausted_stops(
 
 
 @pytest.mark.asyncio
-async def test_openrouter_rotate_key_avoids_failed_and_cooling_keys() -> None:
+async def test_openrouter_rotate_key_avoids_failed_key_for_one_cycle() -> None:
+    """
+    With the new no-persistent-cooldown behavior:
+    - rotate_key(failed_key) skips the failed key for THIS rotation only
+    - No persistent cooldown is set, so the key becomes eligible again on next cycle
+    - If all keys are "failed" in one cycle, rotation still succeeds (no cooldown blocking)
+    """
     provider = OpenRouterProvider(api_keys=["k1", "k2", "k3"])
     try:
+        # set_key_cooldown is now a no-op
         provider.set_key_cooldown(0, 60)
         assert provider.rotate_key(0) is True
         assert provider.current_key_index == 1
 
-        # A late error from another request still using key 0 must reuse the
-        # already-selected usable key instead of cooling the provider.
+        # Late error from another request still using key 0 reuses already-selected key
         assert provider.rotate_key(0) is True
         assert provider.current_key_index == 1
 
+        # Simulate key 1 failing
         provider.set_key_cooldown(1, 60)
         assert provider.rotate_key(1) is True
         assert provider.current_key_index == 2
 
+        # Simulate key 2 failing - with no persistent cooldowns, rotation still succeeds
+        # because keys 0 and 1 are no longer in cooldown (no cooldown was actually set)
         provider.set_key_cooldown(2, 60)
-        assert provider.rotate_key(2) is False
-        assert provider.current_key_index == 2
+        assert provider.rotate_key(2) is True
+        # Rotates back to key 0 (or 1) since no persistent cooldowns exist
+        assert provider.current_key_index in {0, 1}
     finally:
         await provider.aclose()
 
@@ -484,6 +494,7 @@ async def test_openrouter_single_key_never_rotates() -> None:
     try:
         assert provider.key_rotation_limit == 1
         provider.set_key_cooldown(0, 60)
+        # With single key, rotate_key returns False (no other keys to rotate to)
         assert provider.rotate_key(0) is False
         assert provider.current_key_index == 0
     finally:

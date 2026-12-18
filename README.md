@@ -122,26 +122,44 @@ chmod +x setup.sh
 ```
 
 ### 2. Add Provider Keys
-Edit `.env` with your keys (numbered format for OpenRouter, priority order):
+Edit `.env` with your keys (numbered format for **all providers**, priority order):
 ```bash
+# OpenRouter (up to 100 keys)
 OPENROUTER_API_KEY_1=sk-or-v1-xxxxx
 OPENROUTER_API_KEY_2=sk-or-v1-xxxxx
 OPENROUTER_API_KEY_3=sk-or-v1-xxxxx
-# ... up to 100 keys supported
 
-# Optional additional free-tier providers
-REQUESTY_API_KEY=...
-VAAYA_API_KEY=...
-GROQ_API_KEY=gsk_...
-GEMINI_API_KEY=...
-CLOUDFLARE_API_TOKEN=...
+# Requesty
+REQUESTY_API_KEY_1=rqst_...
+REQUESTY_API_KEY_2=rqst_...
+
+# Vaaya
+VAAYA_API_KEY_1=vaay_...
+VAAYA_API_KEY_2=vaay_...
+
+# Groq
+GROQ_API_KEY_1=gsk_...
+GROQ_API_KEY_2=gsk_...
+
+# Gemini
+GEMINI_API_KEY_1=...
+GEMINI_API_KEY_2=...
+
+# Cloudflare Workers AI
+CLOUDFLARE_API_TOKEN_1=...
+CLOUDFLARE_API_TOKEN_2=...
 CLOUDFLARE_ACCOUNT_ID=...
-ZABIO_API_KEY=...
+
+# Zabio
+ZABIO_API_KEY_1=zb_...
+ZABIO_API_KEY_2=zb_...
 
 # Enable the providers you configured (order is priority order)
 SWARM_PROVIDERS=openrouter,requesty,gemini,groq,cloudflare,vaaya,zabio
 ```
 Keep `SWARM_FREE_ONLY=true` (the default) to expose and route only free models.
+
+> **Legacy single-key format still works**: `OPENROUTER_API_KEY=key1,key2` (comma-separated) or single `REQUESTY_API_KEY=...` are still supported.
 
 ### 3. Run
 ```bash
@@ -162,11 +180,15 @@ opencode
 
 | Error Type | HTTP | Scope | SwarmRoute Action |
 |------------|------|-------|-------------------|
-| `RATE_LIMIT_ACCOUNT` | 429 (quota or free-tier per-min/day) | **Key** | Cool down key until Retry-After/reset → retry same model on **next key** |
-| `AUTH` | 401 | **Key** | Cool down key 5min → retry same model on **next key** |
-| `CREDITS` | 402 | **Key** | Cool down key 5min → retry same model on **next key** |
+| `RATE_LIMIT_ACCOUNT` | 429 (quota or free-tier per-min/day) | **Key** | Rotate to **next key immediately** (no persistent cooldown); failed key skipped for this cycle only |
+| `AUTH` | 401 | **Key** | Rotate to **next key immediately** (no persistent cooldown); failed key skipped for this cycle only |
+| `CREDITS` | 402 | **Key** | Rotate to **next key immediately** (no persistent cooldown); failed key skipped for this cycle only |
 | `RATE_LIMIT_MODEL` | 429 (model) | **Model** | Cool down model → try **different model on same key** |
 | `CONTEXT_LENGTH` / `TOOLS_UNSUPPORTED` | 400 | Request | Try **different model on same key** |
+
+**No persistent key cooldowns**: When a key hits an account-level error, it's skipped for the current rotation cycle only. As other keys are used in subsequent requests, the failed key "naturally cools down" and becomes eligible again on the next full rotation — no manual cooldown timer needed.
+
+**All 7 providers support multi-key rotation**: OpenRouter, Requesty, Vaaya, Groq, Gemini, Cloudflare, and Zabio all accept `PROVIDER_KEY_1`, `PROVIDER_KEY_2`, etc. in `.env`.
 
 **With explicit model selection**: Only key rotation happens — model stays fixed.
 
@@ -219,13 +241,13 @@ Dead, credit-blocked, paid-only, audio/image/safety and non-chat models are filt
 |----------|-------------|---------|
 | `SWARM_PROVIDERS` | Comma-separated enabled providers, in priority order | `openrouter` |
 | `OPENROUTER_API_KEY_1` ... `OPENROUTER_API_KEY_N` | OpenRouter keys (priority order) | Required if OpenRouter enabled |
-| `REQUESTY_API_KEY` | Requesty API key | Optional |
-| `VAAYA_API_KEY` | Vaaya API key | Optional |
-| `GROQ_API_KEY` | Groq API key | Optional |
-| `GEMINI_API_KEY` | Gemini API key | Optional |
-| `CLOUDFLARE_API_TOKEN` | Cloudflare Workers AI API token | Optional |
+| `REQUESTY_API_KEY_1` ... `REQUESTY_API_KEY_N` | Requesty keys (priority order) | Required if Requesty enabled |
+| `VAAYA_API_KEY_1` ... `VAAYA_API_KEY_N` | Vaaya keys (priority order) | Required if Vaaya enabled |
+| `GROQ_API_KEY_1` ... `GROQ_API_KEY_N` | Groq keys (priority order) | Required if Groq enabled |
+| `GEMINI_API_KEY_1` ... `GEMINI_API_KEY_N` | Gemini keys (priority order) | Required if Gemini enabled |
+| `CLOUDFLARE_API_TOKEN_1` ... `CLOUDFLARE_API_TOKEN_N` | Cloudflare API tokens (priority order) | Required if Cloudflare enabled |
 | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare account ID | Required if Cloudflare enabled |
-| `ZABIO_API_KEY` | Zabio API key | Optional |
+| `ZABIO_API_KEY_1` ... `ZABIO_API_KEY_N` | Zabio keys (priority order) | Required if Zabio enabled |
 | `SWARM_CLIENT_API_KEY` | Local client key for OpenCode | `local-client-key` |
 | `SWARM_HOST` | Bind address | `127.0.0.1` |
 | `SWARM_PORT` | Port | `20180` |
