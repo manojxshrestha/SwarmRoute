@@ -176,6 +176,26 @@ opencode
 
 ---
 
+## Development
+
+For manual development without `setup.sh`:
+
+```bash
+# Create and activate virtual environment
+python3 -m venv .venv
+source .venv/bin/activate
+
+# Install dependencies
+pip install -r requirements.txt
+
+# Run server manually
+python -m core.swarmroute
+# or
+uvicorn core.swarmroute:app --host 127.0.0.1 --port 20180
+```
+
+---
+
 ## How Key Rotation Works
 
 | Error Type | HTTP | Scope | SwarmRoute Action |
