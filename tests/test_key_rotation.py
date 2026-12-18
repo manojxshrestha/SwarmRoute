@@ -17,12 +17,12 @@ import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
-from config import Settings
-from models import ErrorType, ModelInfo, ProviderError
+from core.config import Settings
+from core.models import ErrorType, ModelInfo, ProviderError
 from providers.base import Provider, ProviderResponse, ProviderStream
 from providers.openrouter import OpenRouterProvider
-from router import AllModelsFailed, SwarmRouter
-from storage import Storage
+from core.router import AllModelsFailed, SwarmRouter
+from core.storage import Storage
 
 
 # ---------------------------------------------------------------------------
@@ -372,7 +372,7 @@ async def test_provider_cooldown_aligns_with_key_cooldown_when_provided(
 @pytest.mark.asyncio
 async def test_rate_limited_provider_returns_429_not_503(router_factory: Any) -> None:
     """Once cooling down from rate limits, requests get 429 + Retry-After, not a 503 burst."""
-    from swarmroute import app as fastapi_app
+    from core.swarmroute import app as fastapi_app
 
     provider = KeyedProvider(models=[make_model("model-a")], fail_keys={0, 1})
     router = router_factory(provider)

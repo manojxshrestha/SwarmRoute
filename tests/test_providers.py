@@ -10,8 +10,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 
-from config import Settings
-from models import ErrorType, ModelInfo
+from core.config import Settings
+from core.models import ErrorType, ModelInfo
 from providers.openrouter import OpenRouterProvider, _is_free, _redact_key_info, _supports_tools
 
 

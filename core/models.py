@@ -89,6 +89,8 @@ class ModelInfo(BaseModel):
     supports_streaming: bool = True
     is_free: bool = False
     is_available: bool = True
+    # Relative quality hint (0..1) used to rank unknown models in `auto` mode.
+    quality_score: float = Field(default=0.0, ge=0.0, le=1.0)
     raw: dict[str, Any] = Field(default_factory=dict, exclude=True)
 
     @field_validator("provider")
@@ -233,6 +235,107 @@ def namespaced_model_id(provider: str, model_id: str) -> str:
     return f"{provider}/{model_id}"
 
 
+KNOWN_PROVIDER_PREFIXES: frozenset[str] = frozenset(
+    {"openrouter", "requesty", "gemini", "groq", "cloudflare", "vaaya", "zabio"}
+)
+
+
+def infer_model_quality(model_id: str) -> float:
+    """
+    Best-effort quality hint for `auto` ranking among free models.
+
+    Providers use this when they have no explicit quality metadata. The router
+    still prefers measured reliability/latency once stats exist; this only
+    separates unknown models so weaker tiny/free models are not picked first.
+    """
+    mid = model_id.strip().lower()
+    if not mid:
+        return 0.5
+
+    # Gemini Flash / Flash-Lite families available on the free tier.
+    if "gemini-3.8-flash" in mid:
+        return 0.97
+    if "gemini-3.7-flash" in mid:
+        return 0.96
+    if "gemini-3.6-flash" in mid:
+        return 0.95
+    if "gemini-3.5-flash-lite" in mid:
+        return 0.93
+    if "gemini-3.5-flash" in mid:
+        return 0.95
+    if "gemini-flash-lite-latest" in mid:
+        return 0.91
+    if "gemini-flash-latest" in mid:
+        return 0.92
+    if "gemini-3.1-flash-lite" in mid:
+        return 0.9
+    if "gemini-3-flash" in mid:
+        return 0.9
+    if "gemini-2.5-flash-lite" in mid:
+        return 0.83
+    if "gemini-2.5-flash" in mid:
+        return 0.87
+
+    # Strong open/free coding + reasoning families.
+    if "nemotron-3-ultra" in mid:
+        return 0.94
+    if "nemotron-3.5-lightning" in mid:
+        return 0.88
+    if "nemotron-3-nano" in mid:
+        return 0.7
+    if (
+        "deepseek-v4.1-flash" in mid
+        or "deepseek-v4-flash" in mid
+        or "deepseek-flash" in mid
+    ):
+        return 0.87
+    if "deepseek-v4-pro" in mid or "deepseek-v3" in mid or "deepseek-chat" in mid:
+        return 0.86
+    if "glm-5" in mid:
+        return 0.9
+    if "glm-4.7" in mid:
+        return 0.8
+    if "gpt-oss-120b" in mid:
+        return 0.86
+    if "gpt-oss-20b" in mid:
+        return 0.72
+    if "qwen3.8-27b" in mid or "qwen3.5-27b" in mid or "qwen3-coder" in mid:
+        return 0.86
+    if "qwen3.5-9b" in mid:
+        return 0.68
+    if "qwen2.5-coder-32b" in mid:
+        return 0.72
+    if "qwen" in mid:
+        return 0.78
+    if "gemma-4-31b" in mid:
+        return 0.78
+    if "gemma-4-26b" in mid:
+        return 0.74
+    if "llama-3.3-70b" in mid or "llama-3.1-70b" in mid:
+        return 0.8
+    if "llama-4-scout" in mid:
+        return 0.76
+    if "llama-3.2-11b" in mid:
+        return 0.45
+    if "mistral-small" in mid:
+        return 0.72
+    if "mistral-7b" in mid:
+        return 0.35
+    if "granite" in mid:
+        return 0.55
+    if "sea-lion" in mid:
+        return 0.5
+    if "allam" in mid:
+        return 0.42
+    if "safeguard" in mid:
+        return 0.35
+    if "vaaya/free" in mid:
+        return 0.9
+    if "openrouter/free" in mid:
+        return 0.88
+    return 0.5
+
+
 def split_namespaced_model_id(value: str, default_provider: str = "openrouter") -> tuple[str, str]:
     """
     Parse model references.
@@ -242,10 +345,11 @@ def split_namespaced_model_id(value: str, default_provider: str = "openrouter") 
       swarm
       openrouter/qwen/qwen3-coder:free
       qwen/qwen3-coder:free       -> openrouter/qwen/qwen3-coder:free
+      groq/openai/gpt-oss-120b    -> groq/openai/gpt-oss-120b
 
-    Because OpenRouter model IDs themselves contain '/', this function treats any
-    reference that does not start with a known provider prefix as a legacy raw
-    OpenRouter model ID.
+    Because model IDs themselves may contain '/', this treats references that
+    start with a known provider prefix as namespaced and everything else as a
+    legacy raw OpenRouter model ID.
     """
     value = value.strip()
     if not value:
@@ -253,11 +357,8 @@ def split_namespaced_model_id(value: str, default_provider: str = "openrouter") 
     if value in {"auto", "swarm"}:
         return ("swarmroute", value)
 
-    # Today only openrouter is a real provider. Tests can pass fake/xyz directly
-    # through router internals without relying on this parser.
-    known_prefixes = {"openrouter"}
     prefix = value.split("/", 1)[0].lower()
-    if prefix in known_prefixes and "/" in value:
+    if prefix in KNOWN_PROVIDER_PREFIXES and "/" in value:
         provider, model_id = value.split("/", 1)
         return provider.lower(), model_id
 

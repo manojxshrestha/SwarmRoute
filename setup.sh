@@ -21,6 +21,7 @@ err() { echo -e "${RED}[x]${NC} $*"; }
 
 # 1. Kill any existing SwarmRoute process
 log "Stopping any existing SwarmRoute..."
+pkill -f "core.swarmroute" 2>/dev/null || true
 pkill -f "swarmroute.py" 2>/dev/null || true
 fuser -k 20180/tcp 2>/dev/null || true
 sleep 1
@@ -49,31 +50,29 @@ pip install -r "$SWARM_DIR/requirements.txt" >/dev/null
 if [[ ! -f "$SWARM_DIR/.env" ]]; then
     log "Creating .env from template..."
     cp "$SWARM_DIR/.env.example" "$SWARM_DIR/.env"
-    warn "Edit $SWARM_DIR/.env and add your OpenRouter keys (OPENROUTER_API_KEY_1, _2, ...)"
+    warn "Edit $SWARM_DIR/.env and add your provider keys (OpenRouter and/or Requesty, Vaaya, Groq, Gemini, Cloudflare, Zabio)."
     warn "Then re-run this script."
     exit 1
 fi
 
-# 6. Verify keys loaded
-log "Verifying OpenRouter keys..."
-KEY_COUNT=$(source "$SWARM_DIR/.venv/bin/activate" && PYTHONPATH="$SWARM_DIR" python -c "
-from config import get_settings, reset_settings_cache
+# 6. Verify configured providers
+log "Verifying configured providers..."
+PROVIDER_INFO=$(source "$SWARM_DIR/.venv/bin/activate" && PYTHONPATH="$SWARM_DIR" python -c "
+from core.config import get_settings, reset_settings_cache
 reset_settings_cache()
 s = get_settings()
-print(len(s.openrouter_keys))
+print(','.join(s.providers) + ' ' + str(len(s.openrouter_keys)))
 ")
-if [[ "$KEY_COUNT" -eq 0 ]]; then
-    err "No OpenRouter keys found in .env"
-    err "Add OPENROUTER_API_KEY_1, OPENROUTER_API_KEY_2, etc. to $SWARM_DIR/.env"
-    exit 1
-fi
+PROVIDERS="${PROVIDER_INFO%% *}"
+KEY_COUNT="${PROVIDER_INFO##* }"
+log "Enabled providers: $PROVIDERS"
 log "Found $KEY_COUNT OpenRouter keys"
 
-# 7. Set SWARM_FREE_ONLY=false for paid models (optional)
+# 7. Free-only is enabled by default. Do not disable unless you accept paid models.
 # sed -i 's/SWARM_FREE_ONLY=true/SWARM_FREE_ONLY=false/' "$SWARM_DIR/.env"
 
 CLIENT_KEY=$(PYTHONPATH="$SWARM_DIR" python -c "
-from config import get_settings
+from core.config import get_settings
 print(get_settings().swarm_client_api_key or 'local-client-key')
 ")
 
@@ -93,11 +92,13 @@ cat > "$OPENCODE_CONFIG" <<EOF
       "models": {
         "auto": { "name": "🤖 SwarmRoute Auto" },
         "swarm": { "name": "⚡ SwarmRoute Swarm" },
-        "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free": { "name": "Nemotron 3 Ultra (Free)" },
-        "openrouter/qwen/qwen-2.5-coder-32b-instruct": { "name": "Qwen 2.5 Coder 32B (Free)" },
-        "openrouter/deepseek/deepseek-chat": { "name": "DeepSeek V3" },
-        "openrouter/google/gemini-2.5-flash-lite": { "name": "Gemini 2.5 Flash Lite" },
-        "openrouter/meta-llama/llama-3.1-70b-instruct": { "name": "Llama 3.1 70B" }
+        "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free": { "name": "Nemotron 3 Ultra (OpenRouter Free)" },
+        "requesty/nvidia/nemotron-3-ultra-550b-a55b": { "name": "Nemotron 3 Ultra (Requesty Free)" },
+        "gemini/gemini-3.5-flash-lite": { "name": "Gemini 3.5 Flash Lite (Free)" },
+        "groq/openai/gpt-oss-120b": { "name": "GPT-OSS 120B (Groq Free)" },
+        "cloudflare/@cf/openai/gpt-oss-120b": { "name": "GPT-OSS 120B (Cloudflare Free)" },
+        "vaaya/deepseek/deepseek-v4-flash:free": { "name": "DeepSeek V4 Flash (Vaaya Free)" },
+        "zabio/deepseek-flash@together": { "name": "DeepSeek Flash (Zabio Free)" }
       }
     }
   }
@@ -109,7 +110,7 @@ log "OpenCode config written to $OPENCODE_CONFIG"
 log "Starting SwarmRoute on http://127.0.0.1:20180/v1..."
 cd "$SWARM_DIR"
 source .venv/bin/activate
-python swarmroute.py &
+python -m core.swarmroute &
 SWARM_PID=$!
 
 # Wait for startup
@@ -146,6 +147,7 @@ echo "========================================="
 echo
 echo "📋 Summary:"
 echo "  - SwarmRoute running on: http://127.0.0.1:20180/v1"
+echo "  - Enabled providers: $PROVIDERS"
 echo "  - OpenRouter keys loaded: $KEY_COUNT"
 echo "  - OpenCode config: $OPENCODE_CONFIG"
 echo "  - SwarmRoute PID: $SWARM_PID"

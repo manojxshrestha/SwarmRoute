@@ -3,8 +3,8 @@
 SwarmRoute: a small local AI gateway for OpenCode.
 
 Exposes an OpenAI-compatible API on http://127.0.0.1:20180/v1 and lets the
-router pick, fail over and cool down models across providers. OpenRouter is the
-only real provider today; the router never sees provider-specific details.
+router pick, fail over and cool down free models across the providers enabled
+in SWARM_PROVIDERS. The router never sees provider-specific details.
 
 Endpoints:
   GET  /health                  no auth, no account data
@@ -16,6 +16,7 @@ Endpoints:
 from __future__ import annotations
 
 import logging
+import re
 import time
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator
@@ -26,11 +27,17 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 import secrets
 
-from config import Settings, get_settings
-from models import ErrorType, ModelInfo
+from core.config import Settings, get_settings
+from core.models import ErrorType, ModelInfo
+from core.router import AllModelsFailed, NoModelsAvailable, StreamNotRetryable, SwarmRouter
+from core.storage import Storage
+from providers.cloudflare import CloudflareProvider
+from providers.gemini import GeminiProvider
+from providers.groq import GroqProvider
 from providers.openrouter import OpenRouterProvider
-from router import AllModelsFailed, NoModelsAvailable, StreamNotRetryable, SwarmRouter
-from storage import Storage
+from providers.requesty import RequestyProvider
+from providers.vaaya import VaayaProvider
+from providers.zabio import ZabioProvider
 
 log = logging.getLogger("swarmroute")
 
@@ -40,15 +47,24 @@ log = logging.getLogger("swarmroute")
 
 
 def build_router(settings: Settings) -> SwarmRouter:
-    """Construct providers in SWARM_PROVIDERS order. Only openrouter is real."""
+    """Construct providers in SWARM_PROVIDERS order."""
+    builders = {
+        "openrouter": OpenRouterProvider.from_settings,
+        "requesty": RequestyProvider.from_settings,
+        "vaaya": VaayaProvider.from_settings,
+        "groq": GroqProvider.from_settings,
+        "gemini": GeminiProvider.from_settings,
+        "cloudflare": CloudflareProvider.from_settings,
+        "zabio": ZabioProvider.from_settings,
+    }
     providers = []
     for name in settings.providers:
-        if name == "openrouter":
-            providers.append(OpenRouterProvider.from_settings(settings))
-        else:
+        builder = builders.get(name)
+        if builder is None:
             # config.validate_runtime() already rejects this, but keep the guard
             # so a test that bypasses settings still fails loudly.
             raise ValueError(f"Unsupported provider in SWARM_PROVIDERS: {name}")
+        providers.append(builder(settings))
     return SwarmRouter(
         providers=providers,
         storage=Storage(settings.swarm_db_path, max_cooldown_seconds=settings.swarm_max_cooldown_seconds),
@@ -106,8 +122,11 @@ def _error(status: int, message: str, err_type: str = "server_error", code: str 
 
 
 def _safe(text: str) -> str:
-    """Never let an upstream message leak a bearer token into logs or responses."""
-    return text.replace("sk-or-", "sk-or-***") if "sk-or-" in text else text
+    """Never let an upstream message leak an API token into logs or responses."""
+    text = re.sub(r"sk-or-[a-zA-Z0-9_-]{8,}", "sk-or-***", text)
+    text = re.sub(r"\b(?:rqst|vaay|cfut|zb_l|gsk_)[a-zA-Z0-9._-]{8,}", "***", text)
+    text = re.sub(r"AQ\.[a-zA-Z0-9._-]{8,}", "***", text)
+    return text
 
 
 def _check_client_auth(request: Request) -> None:
@@ -211,23 +230,28 @@ async def health(request: Request):
     router: SwarmRouter = request.app.state.router
     now = time.time()
     providers: dict[str, Any] = {}
+    settings: Settings = request.app.state.settings
     for name in router.provider_order:
         status = await router.storage.get_provider_status(name)
         cooling = bool(status.cooldown_until and status.cooldown_until > now)
+        cached = router.cached_models(name)
+        if settings.swarm_free_only:
+            cached = [m for m in cached if m.is_free]
         providers[name] = {
             "available": not status.disabled and not cooling,
             "disabled": status.disabled,
             "cooldown_seconds_left": int(status.cooldown_until - now) if cooling else 0,
             "last_error_type": status.last_error_type.value if status.last_error_type else None,
-            "cached_models": len(router.cached_models(name)),
+            "cached_models": len([m for m in cached if m.is_available]),
         }
-    return {"status": "ok", "mode": request.app.state.settings.swarm_mode, "providers": providers}
+    return {"status": "ok", "mode": settings.swarm_mode, "providers": providers}
 
 
 @app.get("/v1/models")
 async def list_models(request: Request):
     _check_client_auth(request)
     router: SwarmRouter = request.app.state.router
+    settings: Settings = request.app.state.settings
     try:
         discovered = await router.list_models()
     except Exception as exc:
@@ -236,7 +260,11 @@ async def list_models(request: Request):
         if not discovered:
             return _error(502, f"Model discovery failed: {_safe(str(exc))}", "upstream_error")
     data = [_openai_model("auto"), _openai_model("swarm")]
-    data.extend(_openai_model(m.namespaced_id, m) for m in discovered if m.is_available)
+    data.extend(
+        _openai_model(m.namespaced_id, m)
+        for m in discovered
+        if m.is_available and (not settings.swarm_free_only or m.is_free)
+    )
     return {"object": "list", "data": data}
 
 
@@ -368,4 +396,4 @@ if __name__ == "__main__":
 
     _settings = get_settings()
     logging.basicConfig(level=_settings.swarm_log_level, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    uvicorn.run("swarmroute:app", host=_settings.swarm_host, port=_settings.swarm_port, reload=False)
+    uvicorn.run("core.swarmroute:app", host=_settings.swarm_host, port=_settings.swarm_port, reload=False)

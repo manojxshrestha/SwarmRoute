@@ -1,4 +1,4 @@
-"""SwarmRoute providers. Only OpenRouter is implemented."""
+"""SwarmRoute providers: OpenRouter, Requesty, Vaaya, Groq, Gemini, Cloudflare, Zabio."""
 
 from providers.base import (
     Provider,

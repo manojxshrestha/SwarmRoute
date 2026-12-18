@@ -9,11 +9,11 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 import pytest_asyncio
 
-from config import Settings
-from models import ErrorType, ModelInfo, ProviderError
+from core.config import Settings
+from core.models import ErrorType, ModelInfo, ProviderError
 from providers.base import Provider, ProviderResponse, ProviderStream
-from router import AllModelsFailed, NoModelsAvailable, SwarmRouter
-from storage import Storage
+from core.router import AllModelsFailed, NoModelsAvailable, SwarmRouter
+from core.storage import Storage
 
 
 # ---------------------------------------------------------------------------

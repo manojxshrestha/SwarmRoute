@@ -21,7 +21,7 @@ import json
 from abc import ABC, abstractmethod
 from typing import Any, AsyncIterator, Awaitable, Callable
 
-from models import ErrorType, ModelInfo, ProviderError
+from core.models import ErrorType, ModelInfo, ProviderError
 
 CloseFn = Callable[[], Awaitable[None]]
 
@@ -282,8 +282,23 @@ def extract_error_message(body: Any) -> str:
             return str(msg) if msg else json.dumps(err)
         if isinstance(err, str):
             return err
+        errors = body.get("errors")
+        if isinstance(errors, list) and errors:
+            # Cloudflare-style list of error objects.
+            parts = []
+            for item in errors:
+                if isinstance(item, dict):
+                    msg = item.get("message") or item.get("code")
+                    if msg:
+                        parts.append(str(msg))
+                elif item:
+                    parts.append(str(item))
+            if parts:
+                return "; ".join(parts)
         if body.get("message"):
             return str(body["message"])
+        if body.get("detail"):
+            return str(body["detail"])
         return json.dumps(body)[:500]
     return str(body)
 

@@ -9,11 +9,11 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from unittest.mock import AsyncMock
 
-from config import Settings, get_settings, reset_settings_cache
-from models import ModelInfo
+from core.config import Settings, get_settings, reset_settings_cache
+from core.models import ModelInfo
 from providers.base import Provider, ProviderResponse, ProviderStream
-from router import SwarmRouter
-from storage import Storage
+from core.router import SwarmRouter
+from core.storage import Storage
 
 
 class MockProvider(Provider):
@@ -64,7 +64,7 @@ class MockProvider(Provider):
         )
 
     def classify_error(self, status: int, headers: dict[str, str], body: Any):
-        from models import ProviderError, ErrorType
+        from core.models import ProviderError, ErrorType
         return ProviderError(type=ErrorType.UNKNOWN, message=f"Error {status}")
 
     async def key_info(self) -> dict[str, Any]:
@@ -92,7 +92,7 @@ async def mock_provider():
 @pytest_asyncio.fixture
 async def app(settings, mock_provider, storage):
     """FastAPI app for API testing."""
-    from swarmroute import app as fastapi_app
+    from core.swarmroute import app as fastapi_app
 
     test_router = SwarmRouter(
         providers=[mock_provider],

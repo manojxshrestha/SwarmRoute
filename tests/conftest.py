@@ -11,11 +11,11 @@ import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
-from config import Settings, get_settings, reset_settings_cache
-from models import ErrorType, ModelInfo, ProviderError
+from core.config import Settings, get_settings, reset_settings_cache
+from core.models import ErrorType, ModelInfo, ProviderError
 from providers.base import Provider, ProviderResponse, ProviderStream, ProviderTransportError
-from router import SwarmRouter
-from storage import Storage
+from core.router import SwarmRouter
+from core.storage import Storage
 
 
 # ---------------------------------------------------------------------------
@@ -23,19 +23,32 @@ from storage import Storage
 # ---------------------------------------------------------------------------
 
 
+_PROVIDER_ENV_PREFIXES = (
+    "OPENROUTER_API_KEY",
+    "REQUESTY_API_KEY",
+    "VAAYA_API_KEY",
+    "GROQ_API_KEY",
+    "GEMINI_API_KEY",
+    "CLOUDFLARE_",
+    "ZABIO_API_KEY",
+)
+
+
+def _clean_test_env() -> None:
+    for key in list(os.environ.keys()):
+        if key.startswith("SWARM_") or key.startswith(_PROVIDER_ENV_PREFIXES):
+            del os.environ[key]
+
+
 @pytest.fixture(autouse=True)
 def _reset_settings():
     """Ensure settings cache is cleared before and after each test."""
     reset_settings_cache()
-    # Clear any test environment variables that might leak
-    for key in list(os.environ.keys()):
-        if key.startswith("SWARM_") or key == "OPENROUTER_API_KEY":
-            del os.environ[key]
+    # Clear any test environment variables that might leak from .env/tests.
+    _clean_test_env()
     yield
     reset_settings_cache()
-    for key in list(os.environ.keys()):
-        if key.startswith("SWARM_") or key == "OPENROUTER_API_KEY":
-            del os.environ[key]
+    _clean_test_env()
 
 
 @pytest.fixture
@@ -223,7 +236,7 @@ async def router_with_models(settings, storage) -> AsyncIterator[SwarmRouter]:
 @pytest_asyncio.fixture
 async def app(settings):
     """FastAPI app for API testing."""
-    from swarmroute import app as fastapi_app, build_router
+    from core.swarmroute import app as fastapi_app, build_router
 
     # Create a test router with fake provider
     from providers.base import Provider, ProviderResponse, ProviderStream

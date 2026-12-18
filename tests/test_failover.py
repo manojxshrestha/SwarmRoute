@@ -7,11 +7,11 @@ from typing import Any
 import pytest
 import pytest_asyncio
 
-from config import Settings
-from models import ErrorType, ModelInfo
+from core.config import Settings
+from core.models import ErrorType, ModelInfo
 from providers.base import ProviderResponse, ProviderStream
-from router import SwarmRouter
-from storage import Storage
+from core.router import SwarmRouter
+from core.storage import Storage
 
 
 class ControllableProvider:
@@ -55,7 +55,7 @@ class ControllableProvider:
         return resp
 
     def classify_error(self, status: int, headers: dict[str, str], body: Any):
-        from models import ProviderError
+        from core.models import ProviderError
         if isinstance(body, dict) and body.get("_error_type"):
             return ProviderError(
                 type=ErrorType(body["_error_type"]),
@@ -209,7 +209,7 @@ async def test_account_rate_limit_skips_provider(router: SwarmRouter, settings: 
         "model-a": [ProviderResponse(status_code=429, body={"_error_type": "RATE_LIMIT_ACCOUNT", "error": {"message": "Daily limit exceeded"}, "_provider_wide": True})],
     }
 
-    from router import AllModelsFailed
+    from core.router import AllModelsFailed
     with pytest.raises(AllModelsFailed) as exc_info:
         await router.chat({"model": "auto", "messages": [{"role": "user", "content": "Hi"}]})
 
@@ -238,7 +238,7 @@ async def test_auth_error_disables_provider(router: SwarmRouter, settings: Setti
         "model-a": [ProviderResponse(status_code=401, body={"_error_type": "AUTH", "error": {"message": "Invalid API key"}, "_provider_wide": True})],
     }
 
-    from router import AllModelsFailed
+    from core.router import AllModelsFailed
     with pytest.raises(AllModelsFailed):
         await router.chat({"model": "auto", "messages": [{"role": "user", "content": "Hi"}]})
 
@@ -260,7 +260,7 @@ async def test_credits_error_disables_provider(router: SwarmRouter, settings: Se
         "model-a": [ProviderResponse(status_code=402, body={"_error_type": "CREDITS", "error": {"message": "Insufficient credits"}, "_provider_wide": True})],
     }
 
-    from router import AllModelsFailed
+    from core.router import AllModelsFailed
     with pytest.raises(AllModelsFailed):
         await router.chat({"model": "auto", "messages": [{"role": "user", "content": "Hi"}]})
 
@@ -329,7 +329,7 @@ async def test_bad_request_stops_failover(router: SwarmRouter, settings: Setting
         "model-a": [ProviderResponse(status_code=400, body={"_error_type": "BAD_REQUEST", "error": {"message": "Invalid request"}})],
     }
 
-    from router import AllModelsFailed
+    from core.router import AllModelsFailed
     with pytest.raises(AllModelsFailed) as exc_info:
         await router.chat({"model": "auto", "messages": [{"role": "user", "content": "Hi"}]})
 
@@ -378,7 +378,7 @@ async def test_provider_cooldown_respected(router: SwarmRouter, settings: Settin
     # Put provider in cooldown
     await storage.set_provider_status("test", cooldown_seconds=60)
 
-    from router import NoModelsAvailable
+    from core.router import NoModelsAvailable
     with pytest.raises(NoModelsAvailable):
         await router.chat({"model": "auto", "messages": [{"role": "user", "content": "Hi"}]})
 
@@ -409,7 +409,7 @@ async def test_max_retries_limits_failover(router: SwarmRouter, settings: Settin
         "model-c": [ProviderResponse(status_code=500, body={"_error_type": "UPSTREAM", "error": {"message": "Error 3"}})],
     }
 
-    from router import AllModelsFailed
+    from core.router import AllModelsFailed
     with pytest.raises(AllModelsFailed) as exc_info:
         await router.chat({"model": "auto", "messages": [{"role": "user", "content": "Hi"}]})
 

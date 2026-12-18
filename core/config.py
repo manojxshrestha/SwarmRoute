@@ -22,10 +22,15 @@ load_dotenv()
 
 log = logging.getLogger("swarmroute.config")
 
-# The only provider with a real implementation today. Adding a provider later
-# means adding its name here and one file in providers/.
+# Provider name -> environment variable holding its API key.
 SUPPORTED_PROVIDERS: dict[str, str] = {
     "openrouter": "OPENROUTER_API_KEY",
+    "requesty": "REQUESTY_API_KEY",
+    "vaaya": "VAAYA_API_KEY",
+    "groq": "GROQ_API_KEY",
+    "gemini": "GEMINI_API_KEY",
+    "cloudflare": "CLOUDFLARE_API_TOKEN",
+    "zabio": "ZABIO_API_KEY",
 }
 
 
@@ -43,10 +48,18 @@ class Settings(BaseSettings):
     )
 
     # --- providers -------------------------------------------------------
-    # Comma-separated, in priority order. Only "openrouter" is real for now.
+    # Comma-separated, in priority order.
     swarm_providers: str = Field(default="openrouter", alias="SWARM_PROVIDERS")
     # Legacy single key (still supported for backward compatibility)
     openrouter_api_key: str | None = Field(default=None, alias="OPENROUTER_API_KEY")
+    # Single-key free-tier providers (one key each).
+    requesty_api_key: str | None = Field(default=None, alias="REQUESTY_API_KEY")
+    vaaya_api_key: str | None = Field(default=None, alias="VAAYA_API_KEY")
+    groq_api_key: str | None = Field(default=None, alias="GROQ_API_KEY")
+    gemini_api_key: str | None = Field(default=None, alias="GEMINI_API_KEY")
+    cloudflare_api_token: str | None = Field(default=None, alias="CLOUDFLARE_API_TOKEN")
+    cloudflare_account_id: str | None = Field(default=None, alias="CLOUDFLARE_ACCOUNT_ID")
+    zabio_api_key: str | None = Field(default=None, alias="ZABIO_API_KEY")
 
     # --- server ----------------------------------------------------------
     swarm_host: str = Field(default="127.0.0.1", alias="SWARM_HOST")
@@ -82,7 +95,18 @@ class Settings(BaseSettings):
     # Field-level cleanup
     # ---------------------------------------------------------------------
 
-    @field_validator("openrouter_api_key", "swarm_client_api_key", mode="before")
+    @field_validator(
+        "openrouter_api_key",
+        "requesty_api_key",
+        "vaaya_api_key",
+        "groq_api_key",
+        "gemini_api_key",
+        "cloudflare_api_token",
+        "cloudflare_account_id",
+        "zabio_api_key",
+        "swarm_client_api_key",
+        mode="before",
+    )
     @classmethod
     def _strip_or_none(cls, value: object) -> object:
         if isinstance(value, str):
@@ -213,7 +237,7 @@ class Settings(BaseSettings):
                 f"Supported: {', '.join(SUPPORTED_PROVIDERS)}"
             )
 
-        # Validate OpenRouter keys
+        # Validate keys for every enabled provider.
         if "openrouter" in names:
             keys = self.openrouter_keys
             if not keys:
@@ -227,6 +251,20 @@ class Settings(BaseSettings):
                         "OpenRouter key #%d does not start with 'sk-or-'. "
                         "Check you pasted a current OpenRouter key.", i
                     )
+
+        for name in names:
+            if name == "openrouter":
+                continue
+            if not self.api_key_for(name):
+                env_name = SUPPORTED_PROVIDERS[name]
+                raise ConfigError(
+                    f"No {name} API key configured. Set {env_name} or remove {name} from SWARM_PROVIDERS."
+                )
+
+        if "cloudflare" in names and not self.cloudflare_account_id:
+            raise ConfigError(
+                "No Cloudflare account ID configured. Set CLOUDFLARE_ACCOUNT_ID or remove cloudflare from SWARM_PROVIDERS."
+            )
 
         if self.swarm_mode == "pinned" and not self.preferred_models:
             raise ConfigError(
@@ -264,6 +302,7 @@ class Settings(BaseSettings):
             "db_path": self.swarm_db_path,
             "client_auth": bool(self.swarm_client_api_key),
             "openrouter_key_count": len(self.openrouter_keys),
+            "cloudflare_account_configured": bool(self.cloudflare_account_id),
             "keys_configured": {n: bool(self.api_key_for(n)) for n in self.providers},
         }
 

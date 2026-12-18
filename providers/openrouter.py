@@ -24,8 +24,8 @@ from typing import Any
 
 import httpx
 
-from config import Settings
-from models import ErrorType, ModelInfo, ProviderError
+from core.config import Settings
+from core.models import ErrorType, ModelInfo, ProviderError, infer_model_quality
 from providers.base import (
     Provider,
     ProviderResponse,
@@ -214,6 +214,7 @@ class OpenRouterProvider(Provider):
                     supports_streaming=_supports_streaming(item),
                     is_free=_is_free(item),
                     is_available=True,
+                    quality_score=infer_model_quality(model_id),
                     raw=item,
                 )
             )

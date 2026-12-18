@@ -22,11 +22,11 @@ from typing import Any
 
 import aiosqlite
 
-from models import ErrorType, ModelInfo, ModelStats, ProviderStatus
+from core.models import ErrorType, ModelInfo, ModelStats, ProviderStatus
 
 log = logging.getLogger("swarmroute.storage")
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS discovered_models (
     supports_streaming INTEGER NOT NULL DEFAULT 1,
     is_free            INTEGER NOT NULL DEFAULT 0,
     is_available       INTEGER NOT NULL DEFAULT 1,
+    quality_score      REAL    NOT NULL DEFAULT 0.0,
     raw_json           TEXT,
     discovered_at      REAL    NOT NULL,
     updated_at         REAL    NOT NULL,
@@ -164,6 +165,7 @@ class Storage:
                 int(m.supports_streaming),
                 int(m.is_free),
                 int(m.is_available),
+                float(m.quality_score),
                 json.dumps(m.raw)[:20000] if m.raw else None,
                 now,
                 now,
@@ -176,8 +178,8 @@ class Storage:
                 INSERT INTO discovered_models (
                     provider, model_id, namespaced_id, display_name, context_length,
                     supports_tools, supports_streaming, is_free, is_available,
-                    raw_json, discovered_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    quality_score, raw_json, discovered_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(provider, model_id) DO UPDATE SET
                     namespaced_id      = excluded.namespaced_id,
                     display_name       = excluded.display_name,
@@ -186,6 +188,7 @@ class Storage:
                     supports_streaming = excluded.supports_streaming,
                     is_free            = excluded.is_free,
                     is_available       = excluded.is_available,
+                    quality_score      = excluded.quality_score,
                     raw_json           = excluded.raw_json,
                     updated_at         = excluded.updated_at
                 """,
@@ -234,6 +237,7 @@ class Storage:
                 supports_streaming=bool(r["supports_streaming"]),
                 is_free=bool(r["is_free"]),
                 is_available=bool(r["is_available"]),
+                quality_score=float(r["quality_score"] or 0.0),
                 raw=json.loads(r["raw_json"]) if r["raw_json"] else {},
             )
             for r in rows
@@ -468,4 +472,11 @@ def _row_to_stats(row: aiosqlite.Row) -> ModelStats:
 def _redact(text: str) -> str:
     import re
 
-    return re.sub(r"sk-or-[a-zA-Z0-9_-]{8,}", "sk-or-***", text)
+    text = re.sub(r"sk-or-[a-zA-Z0-9_-]{8,}", "sk-or-***", text)
+    text = re.sub(
+        r"\b(?:rqst|vaay|cfut|zb_l|gsk_)[a-zA-Z0-9._-]{8,}",
+        "***",
+        text,
+    )
+    text = re.sub(r"AQ\.[a-zA-Z0-9._-]{8,}", "***", text)
+    return text

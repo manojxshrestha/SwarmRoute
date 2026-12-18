@@ -22,8 +22,8 @@ import time
 from enum import StrEnum
 from typing import Any, AsyncIterator, Iterable
 
-from config import Settings
-from models import (
+from core.config import Settings
+from core.models import (
     ChatResult,
     CompletionFailure,
     ErrorType,
@@ -32,6 +32,7 @@ from models import (
     ProviderError,
     RankedModel,
     RequestRequirements,
+    infer_model_quality,
     request_requirements,
 )
 from providers.base import (
@@ -40,7 +41,7 @@ from providers.base import (
     ProviderStream,
     ProviderTransportError,
 )
-from storage import Storage
+from core.storage import Storage
 
 log = logging.getLogger("swarmroute.router")
 
@@ -255,17 +256,23 @@ class SwarmRouter:
             if since < 300:
                 recency_penalty = 0.15 * (1 - since / 300)
 
-        free_bonus = 0.10 if model.is_free else 0.0
-        tools_bonus = 0.05 if model.supports_tools else 0.0
+        # Prefer the provider's explicit quality hint; fall back to model-family
+        # inference for providers that do not set one.
+        quality = model.quality_score or infer_model_quality(model.model_id)
+        quality_score = max(0.0, min(1.0, quality)) * 0.35
+
+        free_bonus = 0.06 if model.is_free else 0.0
+        tools_bonus = 0.04 if model.supports_tools else 0.0
         context_bonus = min(0.05, (model.context_length or 0) / 1_000_000)
 
-        # Earlier providers in SWARM_PROVIDERS win ties.
+        # Earlier providers in SWARM_PROVIDERS win close ties.
         position = self.provider_order.index(model.provider)
-        priority_bonus = 0.02 * (len(self.provider_order) - position) / max(1, len(self.provider_order))
+        priority_bonus = 0.01 * (len(self.provider_order) - position) / max(1, len(self.provider_order))
 
         return (
-            reliability * 0.60
-            + latency_score * 0.20
+            reliability * 0.40
+            + latency_score * 0.15
+            + quality_score
             + free_bonus
             + tools_bonus
             + context_bonus

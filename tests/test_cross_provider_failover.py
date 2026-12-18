@@ -7,11 +7,11 @@ import pytest_asyncio
 from typing import Any
 from unittest.mock import AsyncMock
 
-from config import Settings
-from models import ErrorType, ModelInfo
+from core.config import Settings
+from core.models import ErrorType, ModelInfo
 from providers.base import Provider, ProviderResponse, ProviderStream, ProviderTransportError
-from router import SwarmRouter
-from storage import Storage
+from core.router import SwarmRouter
+from core.storage import Storage
 
 
 class FakeProvider(Provider):
@@ -55,7 +55,7 @@ class FakeProvider(Provider):
         return resp
 
     def classify_error(self, status: int, headers: dict[str, str], body: Any):
-        from models import ProviderError
+        from core.models import ProviderError
         if isinstance(body, dict) and body.get("_error_type"):
             return ProviderError(
                 type=ErrorType(body["_error_type"]),
