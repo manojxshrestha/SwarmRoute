@@ -12,7 +12,7 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
 from config import Settings, get_settings, reset_settings_cache
-from models import ErrorType, ModelInfo
+from models import ErrorType, ModelInfo, ProviderError
 from providers.base import Provider, ProviderResponse, ProviderStream, ProviderTransportError
 from router import SwarmRouter
 from storage import Storage

@@ -27,7 +27,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 import secrets
 
 from config import Settings, get_settings
-from models import ModelInfo
+from models import ErrorType, ModelInfo
 from providers.openrouter import OpenRouterProvider
 from router import AllModelsFailed, NoModelsAvailable, StreamNotRetryable, SwarmRouter
 from storage import Storage
@@ -278,6 +278,49 @@ async def chat_completions(request: Request):
         )
 
     except NoModelsAvailable as exc:
+        statuses = [await router.storage.get_provider_status(name) for name in router.provider_order]
+        now = time.time()
+        if any(status.disabled for status in statuses):
+            return _error(402, "Provider authentication or credits problem", "provider_error", "no_models_available")
+        cooling = [
+            status
+            for status in statuses
+            if status.cooldown_until is not None and status.cooldown_until > now
+        ]
+        if cooling:
+            wait = max(1, int(max(status.cooldown_until - now for status in cooling)))  # type: ignore[operator]
+            rate_limited = any(
+                status.last_error_type in {ErrorType.RATE_LIMIT_ACCOUNT, ErrorType.RATE_LIMIT_MODEL}
+                for status in cooling
+            )
+            response = _error(
+                429 if rate_limited else 503,
+                str(exc),
+                "rate_limit_error" if rate_limited else "service_unavailable",
+                "no_models_available",
+                retry_after=wait,
+            )
+            response.headers["Retry-After"] = str(wait)
+            return response
+
+        # All compatible models may be in model-level cooldown instead.
+        stats = await router.storage.get_all_stats()
+        model_cooldowns = [
+            stat.model_cooldown_until - now
+            for stat in stats.values()
+            if stat.model_cooldown_until is not None and stat.model_cooldown_until > now
+        ]
+        if model_cooldowns:
+            wait = max(1, int(max(model_cooldowns)))
+            response = _error(
+                429,
+                str(exc),
+                "rate_limit_error",
+                "no_models_available",
+                retry_after=wait,
+            )
+            response.headers["Retry-After"] = str(wait)
+            return response
         return _error(503, str(exc), "service_unavailable", "no_models_available")
     except AllModelsFailed as exc:
         # Pick the most useful status for the client: if every provider is out of

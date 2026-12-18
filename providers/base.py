@@ -7,7 +7,8 @@ ProviderResponse / ProviderStream wrappers, and ProviderError classifications.
 The router, storage and API layer depend on this module only.
 
 Rules:
-  - One API key per provider instance. No rotation, no pools.
+  - A provider normally holds one API key. Multi-key rotation is optional and
+    uses the small key-rotation hooks on Provider below.
   - Only classify_error() may inspect raw upstream error bodies.
   - chat() must never raise for an upstream HTTP error; it returns the status
     and body so the router can classify and fail over. It may raise
@@ -133,7 +134,8 @@ class ProviderStream:
 
 class Provider(ABC):
     """
-    Minimal provider interface. Exactly the four operations SwarmRoute uses.
+    Minimal provider interface. The four abstract operations plus optional
+    multi-key rotation hooks.
 
     Subclasses set `name` to a lowercase identifier without '/', which becomes
     the namespace prefix in model IDs (e.g. "openrouter/qwen/qwen3-coder:free").
@@ -177,6 +179,46 @@ class Provider(ABC):
         Account/key limit information if the provider supports it, else {}.
         Never include the key itself in the returned dict.
         """
+
+    # ------------------------------------------------------------------
+    # Optional multi-key rotation hooks
+    # ------------------------------------------------------------------
+
+    @property
+    def current_key_index(self) -> int | None:
+        """Key that the next `chat()` call will use, or None without a pool.
+
+        Captured by the router before each call so the key that actually
+        failed is cooled down, even if another request rotated the pool.
+        """
+        return None
+
+    @property
+    def key_rotation_limit(self) -> int:
+        """Maximum same-model retries after rotating keys. 0 disables rotation."""
+        return 0
+
+    def set_key_cooldown(self, key_index: int, seconds: float) -> None:
+        """Put one key in cooldown. Default is a no-op."""
+        return None
+
+    def rotate_key(self, failed_key_index: int | None = None) -> bool:
+        """
+        Select the next usable key, avoiding the key that just failed.
+
+        Returns True if a usable key was selected. Providers with a single key
+        return False by default.
+        """
+        return False
+
+    def key_rotation_wait_seconds(self) -> float | None:
+        """
+        Seconds until at least one key is usable again, or None if unknown.
+
+        Used to keep a provider cooldown aligned with the key pool instead of
+        applying a longer fixed cooldown than the keys actually need.
+        """
+        return None
 
     async def aclose(self) -> None:
         """Release HTTP connections at shutdown. Default is a no-op."""

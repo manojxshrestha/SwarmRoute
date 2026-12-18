@@ -2,6 +2,8 @@
 Tests for failover behavior across different error types.
 """
 
+from typing import Any
+
 import pytest
 import pytest_asyncio
 

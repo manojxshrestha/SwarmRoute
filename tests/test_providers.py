@@ -3,6 +3,7 @@ Tests for the OpenRouter provider.
 """
 
 import json
+import time
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -278,6 +279,56 @@ def test_classify_error(provider: OpenRouterProvider, status: int, body: dict, e
 
     assert err.type == expected_type
     assert err.provider_wide == provider_wide
+
+
+def test_classify_error_free_tier_minute_is_account_wide(provider: OpenRouterProvider):
+    """OpenRouter's 20/min free-tier 429 is key-level, not model-level."""
+    reset_ms = int((time.time() + 45) * 1000)
+    body = {
+        "error": {
+            "message": "Rate limit exceeded: free-models-per-min",
+            "code": 429,
+            "metadata": {"limit_source": "openrouter_free_tier_minute"},
+        }
+    }
+    err = provider.classify_error(429, {"X-RateLimit-Reset": str(reset_ms)}, body)
+
+    assert err.type == ErrorType.RATE_LIMIT_ACCOUNT
+    assert err.provider_wide is True
+    assert err.retry_after_seconds is not None
+    assert 43 <= err.retry_after_seconds <= 46
+
+
+def test_classify_error_free_tier_daily_uses_reset_header(provider: OpenRouterProvider):
+    """Daily limit 429 carries retry_after from X-RateLimit-Reset (epoch ms)."""
+    reset_ms = int((time.time() + 3600) * 1000)
+    body = {
+        "error": {
+            "message": "Rate limit exceeded: free-models-per-day. Add 10 credits to unlock 1000 free model requests per day",
+            "code": 429,
+            "metadata": {"limit_source": "openrouter_free_tier_daily"},
+        }
+    }
+    err = provider.classify_error(429, {"x-ratelimit-reset": str(reset_ms)}, body)
+
+    assert err.type == ErrorType.RATE_LIMIT_ACCOUNT
+    assert err.retry_after_seconds is not None
+    assert 3598 <= err.retry_after_seconds <= 3601
+
+
+def test_classify_error_provider_model_rate_limit_stays_model_level(provider: OpenRouterProvider):
+    """An upstream provider rate limit should fail over to another model."""
+    body = {
+        "error": {
+            "message": "Rate limit exceeded",
+            "code": 429,
+            "metadata": {"provider_name": "NVIDIA"},
+        }
+    }
+    err = provider.classify_error(429, {}, body)
+
+    assert err.type == ErrorType.RATE_LIMIT_MODEL
+    assert err.provider_wide is False
 
 
 def test_classify_bad_request_context_length(provider: OpenRouterProvider):

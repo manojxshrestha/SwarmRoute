@@ -2,6 +2,8 @@
 Tests for the FastAPI endpoints.
 """
 
+from typing import Any
+
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient

@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from enum import StrEnum
 from typing import Any, AsyncIterator, Iterable
 
 from config import Settings
@@ -61,6 +62,13 @@ class AllModelsFailed(RouterError):
 
 class StreamNotRetryable(RouterError):
     """Upstream died after bytes already reached the client. Never retried."""
+
+
+class ErrorAction(StrEnum):
+    """What the attempt loop should do after handling an upstream error."""
+
+    NEXT = "next"
+    RETRY_SAME_MODEL = "retry_same_model"
 
 
 class SwarmRouter:
@@ -303,12 +311,6 @@ class SwarmRouter:
                     )
                 return outcome
 
-            # Check for successful key rotation - retry immediately without counting attempt
-            if isinstance(outcome, ProviderError) and outcome.message == "key_rotated":
-                # Key was rotated, retry immediately with new key (don't count as failed attempt)
-                attempts -= 1  # Undo the attempt increment
-                continue
-
             failures.append(
                 CompletionFailure(
                     provider=choice.provider,
@@ -336,40 +338,61 @@ class SwarmRouter:
     async def _attempt(self, model: ModelInfo, body: dict[str, Any]) -> ChatResult | ProviderError:
         provider = self.providers[model.provider]
         payload = self._payload_for(body, model, stream=False)
-        started = time.perf_counter()
+        rotation_limit = getattr(provider, "key_rotation_limit", 0)
+        rotations = 0
 
-        try:
-            response = await provider.chat(payload, stream=False)
-        except ProviderTransportError as exc:
-            err = exc.to_error()
-            await self._apply_error(model, err)
-            return err
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            err = ProviderError(type=ErrorType.UNKNOWN, message=str(exc)[:300])
-            await self._apply_error(model, err)
-            return err
+        while True:
+            started = time.perf_counter()
+            key_index = getattr(provider, "current_key_index", None)
 
-        if not isinstance(response, ProviderResponse):
-            err = ProviderError(type=ErrorType.UNKNOWN, message="provider returned a stream for a non-stream request")
-            await self._apply_error(model, err)
-            return err
+            try:
+                response = await provider.chat(payload, stream=False)
+            except ProviderTransportError as exc:
+                err = exc.to_error()
+                retry, rotations = await self._handle_attempt_error(
+                    model, err, key_index, rotations, rotation_limit
+                )
+                if retry:
+                    continue
+                return err
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                err = ProviderError(type=ErrorType.UNKNOWN, message=str(exc)[:300])
+                retry, rotations = await self._handle_attempt_error(
+                    model, err, key_index, rotations, rotation_limit
+                )
+                if retry:
+                    continue
+                return err
 
-        if response.ok:
-            latency_ms = (time.perf_counter() - started) * 1000
-            await self.storage.record_success(model.provider, model.model_id, latency_ms)
-            return ChatResult(
-                provider=model.provider,
-                model_id=model.model_id,
-                response=response.body or {},
-                latency_ms=latency_ms,
+            if not isinstance(response, ProviderResponse):
+                err = ProviderError(type=ErrorType.UNKNOWN, message="provider returned a stream for a non-stream request")
+                retry, rotations = await self._handle_attempt_error(
+                    model, err, key_index, rotations, rotation_limit
+                )
+                if retry:
+                    continue
+                return err
+
+            if response.ok:
+                latency_ms = (time.perf_counter() - started) * 1000
+                await self.storage.record_success(model.provider, model.model_id, latency_ms)
+                return ChatResult(
+                    provider=model.provider,
+                    model_id=model.model_id,
+                    response=response.body or {},
+                    latency_ms=latency_ms,
+                )
+
+            err = provider.classify_error(response.status_code, response.headers, response.error_payload())
+            log.info("attempt failed %s: %s %s", model.namespaced_id, err.type, err.message[:160])
+            retry, rotations = await self._handle_attempt_error(
+                model, err, key_index, rotations, rotation_limit
             )
-
-        err = provider.classify_error(response.status_code, response.headers, response.error_payload())
-        await self._apply_error(model, err)
-        log.info("attempt failed %s: %s %s", model.namespaced_id, err.type, err.message[:160])
-        return err
+            if retry:
+                continue
+            return err
 
     # ------------------------------------------------------------------
     # Streaming chat
@@ -404,37 +427,11 @@ class SwarmRouter:
             tried.add(choice.namespaced_id)
             attempts += 1
 
-            provider = self.providers[choice.provider]
-            payload = self._payload_for(body, choice, stream=True)
-            started = time.perf_counter()
-
-            try:
-                stream = await provider.chat(payload, stream=True)
-            except ProviderTransportError as exc:
-                err = exc.to_error()
-                await self._apply_error(choice, err)
-                failures.append(self._failure(choice, err))
-                continue
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                err = ProviderError(type=ErrorType.UNKNOWN, message=str(exc)[:300])
-                await self._apply_error(choice, err)
-                failures.append(self._failure(choice, err))
-                continue
-
-            if not isinstance(stream, ProviderStream):
-                err = ProviderError(type=ErrorType.UNKNOWN, message="provider returned a non-stream for a stream request")
-                await self._apply_error(choice, err)
-                failures.append(self._failure(choice, err))
-                continue
-
-            if stream.ok:
+            stream, err, started = await self._open_stream(choice, body)
+            if stream is not None:
                 return choice.namespaced_id, self._relay(stream, choice, started)
 
-            err = provider.classify_error(stream.status_code, stream.headers, stream.error_payload())
-            await stream.aclose()
-            await self._apply_error(choice, err)
+            assert err is not None
             failures.append(self._failure(choice, err))
 
             if err.type == ErrorType.BAD_REQUEST:
@@ -448,6 +445,65 @@ class SwarmRouter:
         if not failures:
             raise NoModelsAvailable(self._nothing_available_message(requested))
         raise AllModelsFailed([f.model_dump(mode="json") for f in failures])
+
+    async def _open_stream(
+        self, model: ModelInfo, body: dict[str, Any]
+    ) -> tuple[ProviderStream | None, ProviderError | None, float]:
+        """
+        Open an upstream stream for one model, retrying the same model after
+        key rotation. Returns (stream, None, started) on success or
+        (None, error, started) after a terminal failure.
+        """
+        provider = self.providers[model.provider]
+        payload = self._payload_for(body, model, stream=True)
+        rotation_limit = getattr(provider, "key_rotation_limit", 0)
+        rotations = 0
+
+        while True:
+            started = time.perf_counter()
+            key_index = getattr(provider, "current_key_index", None)
+
+            try:
+                stream = await provider.chat(payload, stream=True)
+            except ProviderTransportError as exc:
+                err = exc.to_error()
+                retry, rotations = await self._handle_attempt_error(
+                    model, err, key_index, rotations, rotation_limit
+                )
+                if retry:
+                    continue
+                return None, err, started
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                err = ProviderError(type=ErrorType.UNKNOWN, message=str(exc)[:300])
+                retry, rotations = await self._handle_attempt_error(
+                    model, err, key_index, rotations, rotation_limit
+                )
+                if retry:
+                    continue
+                return None, err, started
+
+            if not isinstance(stream, ProviderStream):
+                err = ProviderError(type=ErrorType.UNKNOWN, message="provider returned a non-stream for a stream request")
+                retry, rotations = await self._handle_attempt_error(
+                    model, err, key_index, rotations, rotation_limit
+                )
+                if retry:
+                    continue
+                return None, err, started
+
+            if stream.ok:
+                return stream, None, started
+
+            err = provider.classify_error(stream.status_code, stream.headers, stream.error_payload())
+            await stream.aclose()
+            retry, rotations = await self._handle_attempt_error(
+                model, err, key_index, rotations, rotation_limit
+            )
+            if retry:
+                continue
+            return None, err, started
 
     def _relay(self, stream: ProviderStream, model: ModelInfo, started: float) -> AsyncIterator[bytes]:
         """Yield upstream SSE bytes untouched, with an idle-gap timeout."""
@@ -559,43 +615,87 @@ class SwarmRouter:
     # Error handling
     # ------------------------------------------------------------------
 
-    async def _apply_error(self, model: ModelInfo, err: ProviderError) -> None:
-        """Translate a normalized error into model, key, or provider cooldown."""
+    async def _handle_attempt_error(
+        self,
+        model: ModelInfo,
+        err: ProviderError,
+        key_index: int | None,
+        rotations: int,
+        rotation_limit: int,
+    ) -> tuple[bool, int]:
+        """
+        Apply an error and decide whether to retry the same model on a new key.
+
+        Returns (retry_same_model, updated_rotation_count). The rotation count
+        is bounded by the provider's key count so a misbehaving implementation
+        cannot cause an infinite retry loop.
+        """
+        action = await self._apply_error(model, err, key_index)
+        if action is not ErrorAction.RETRY_SAME_MODEL:
+            return False, rotations
+        if rotations >= rotation_limit:
+            log.warning(
+                "Key rotation limit (%d) reached for %s; not retrying",
+                rotation_limit,
+                model.namespaced_id,
+            )
+            return False, rotations
+        return True, rotations + 1
+
+    async def _apply_error(
+        self, model: ModelInfo, err: ProviderError, key_index: int | None = None
+    ) -> ErrorAction:
+        """Translate a normalized error into model, key, or provider cooldown.
+
+        `key_index` is the key that was actually used for the failed call, so
+        concurrent requests cool the right key. Returns RETRY_SAME_MODEL when
+        the provider rotated to another key; the caller should retry the same
+        model. Otherwise returns NEXT.
+        """
         provider = self.providers.get(model.provider)
 
-        # Account-level errors: try to rotate to next OpenRouter key
+        # Account-level errors: cool the failed key and try the next one.
         if err.type in {ErrorType.RATE_LIMIT_ACCOUNT, ErrorType.AUTH, ErrorType.CREDITS}:
-            if hasattr(provider, '_rotate_key') and callable(provider._rotate_key):
-                # Put current key in cooldown
-                current_key_idx = getattr(provider, '_current_key_index', 0)
+            provider_cooldown_seconds: float = (
+                err.retry_after_seconds or self.settings.swarm_provider_cooldown_seconds
+            )
+            if provider is not None and getattr(provider, "key_rotation_limit", 0) > 0:
+                failed_key = (
+                    key_index
+                    if key_index is not None
+                    else getattr(provider, "current_key_index", None)
+                )
                 seconds = err.retry_after_seconds or self.settings.swarm_provider_cooldown_seconds
-                if hasattr(provider, 'set_key_cooldown'):
-                    provider.set_key_cooldown(current_key_idx, seconds)
+                set_key_cooldown = getattr(provider, "set_key_cooldown", None)
+                if failed_key is not None and callable(set_key_cooldown):
+                    set_key_cooldown(failed_key, seconds)
 
-                # Try to rotate to next key
-                if provider._rotate_key():
-                    log.info("Rotated to next OpenRouter key after %s on %s", err.type, model.namespaced_id)
-                    # Signal successful rotation - caller should retry immediately without counting attempt
-                    return ProviderError(
-                        type=ErrorType.RATE_LIMIT_ACCOUNT,
-                        message="key_rotated",
-                        provider_wide=False,
-                        raw=err.raw,
-                    )
-                else:
-                    log.warning("All OpenRouter keys exhausted after %s", err.type)
+                rotate_key = getattr(provider, "rotate_key", None)
+                if callable(rotate_key) and rotate_key(failed_key):
+                    log.info("Rotated to next key after %s on %s", err.type, model.namespaced_id)
+                    return ErrorAction.RETRY_SAME_MODEL
+
+                log.warning("All keys exhausted after %s on %s", err.type, model.namespaced_id)
+                wait_for_key = getattr(provider, "key_rotation_wait_seconds", None)
+                if callable(wait_for_key):
+                    try:
+                        wait = wait_for_key()
+                    except Exception:
+                        wait = None
+                    if wait and wait > 0:
+                        provider_cooldown_seconds = wait
 
             # No more keys to rotate, fall through to provider cooldown/disable
             await self.storage.set_provider_status(
                 provider=model.provider,
-                cooldown_seconds=self.settings.swarm_provider_cooldown_seconds,
+                cooldown_seconds=provider_cooldown_seconds,
                 disabled=(err.type in {ErrorType.AUTH, ErrorType.CREDITS}),
                 error_type=err.type,
                 message=err.message,
             )
             await self.storage.record_failure(model.provider, model.model_id, err.type)
             log.error("provider %s disabled/cooled down: %s %s", model.provider, err.type, err.message[:160])
-            return
+            return ErrorAction.NEXT
 
         if err.provider_wide:
             seconds = err.retry_after_seconds or self.settings.swarm_provider_cooldown_seconds
@@ -608,12 +708,12 @@ class SwarmRouter:
             )
             await self.storage.record_failure(model.provider, model.model_id, err.type)
             log.warning("provider %s cooling down %ss: %s", model.provider, seconds, err.type)
-            return
+            return ErrorAction.NEXT
 
         if err.type == ErrorType.BAD_REQUEST:
             # The request is wrong, not the model. No cooldown.
             await self.storage.record_failure(model.provider, model.model_id, err.type)
-            return
+            return ErrorAction.NEXT
 
         seconds = err.retry_after_seconds or self.settings.swarm_model_cooldown_seconds
         if err.type == ErrorType.MODEL_NOT_FOUND:
@@ -621,6 +721,7 @@ class SwarmRouter:
             seconds = max(seconds, self.settings.swarm_model_refresh_seconds)
             self._mark_unavailable(model)
         await self.storage.record_failure(model.provider, model.model_id, err.type, cooldown_seconds=seconds)
+        return ErrorAction.NEXT
 
     def _mark_unavailable(self, model: ModelInfo) -> None:
         for cached in self._models.get(model.provider, []):

@@ -7,7 +7,7 @@
   <img src="https://img.shields.io/badge/FastAPI-0.115%2B-009688" alt="FastAPI">
   <img src="https://img.shields.io/badge/OpenRouter-multi--key%20rotation-orange" alt="OpenRouter Multi-Key">
   <img src="https://img.shields.io/badge/OpenCode-compatible-6E56CF" alt="OpenCode">
-  <img src="https://img.shields.io/badge/tests-94%20passing-brightgreen" alt="Tests">
+  <img src="https://img.shields.io/badge/tests-111%20passing-brightgreen" alt="Tests">
   <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License">
 </p>
 
@@ -16,7 +16,7 @@
   <br><br>
   <code>auto</code> (smart routing + failover) · <code>swarm</code> (race top 3) · <code>explicit</code> (model-locked + key rotation)
   <br><br>
-  <b>94 tests passing</b> · <b>100% typed</b> · <b>Zero external deps</b> · <b>Runs locally</b>
+  <b>111 tests passing</b> · <b>100% typed</b> · <b>Zero external deps</b> · <b>Runs locally</b>
 </p>
 
 ---
@@ -83,7 +83,7 @@ flowchart LR
 | **Streaming + tools** | Full SSE streaming, function calling, multiple tool calls |
 | **Persistent intelligence** | SQLite tracks model stats, key cooldowns, latency across restarts |
 | **Zero-config OpenCode** | One-command setup generates `~/.config/opencode/opencode.json` |
-| **94 tests, 100% typed** | pytest + mypy, zero external test dependencies |
+| **111 tests, 100% typed** | pytest + mypy, zero external test dependencies |
 
 ---
 
@@ -125,9 +125,9 @@ opencode
 
 | Error Type | HTTP | Scope | SwarmRoute Action |
 |------------|------|-------|-------------------|
-| `RATE_LIMIT_ACCOUNT` | 429 (quota) | **Key** | Cool down key 5min → try **next key** |
-| `AUTH` | 401 | **Key** | Cool down key 5min → try **next key** |
-| `CREDITS` | 402 | **Key** | Cool down key 5min → try **next key** |
+| `RATE_LIMIT_ACCOUNT` | 429 (quota or free-tier per-min/day) | **Key** | Cool down key until Retry-After/reset → retry same model on **next key** |
+| `AUTH` | 401 | **Key** | Cool down key 5min → retry same model on **next key** |
+| `CREDITS` | 402 | **Key** | Cool down key 5min → retry same model on **next key** |
 | `RATE_LIMIT_MODEL` | 429 (model) | **Model** | Cool down model → try **different model on same key** |
 | `CONTEXT_LENGTH` / `TOOLS_UNSUPPORTED` | 400 | Request | Try **different model on same key** |
 
@@ -214,7 +214,7 @@ SwarmRoute/
 ├── providers/
 │   ├── base.py            # Provider interface
 │   └── openrouter.py      # OpenRouter implementation (multi-key)
-├── tests/                 # 94 tests (pytest)
+├── tests/                 # 111 tests (pytest)
 ├── assets/                # Architecture & model selection images
 ├── .env.example           # Template
 ├── .gitignore
@@ -233,11 +233,12 @@ pytest -q
 pytest tests/test_providers.py -v
 pytest tests/test_router.py -v
 pytest tests/test_failover.py -v
+pytest tests/test_key_rotation.py -v
 pytest tests/test_cross_provider_failover.py -v
 pytest tests/test_api.py -v
 ```
 
-**94 tests passing** — providers, router, failover, cross-provider, API.
+**111 tests passing** — providers, router, failover, key rotation, cross-provider, API.
 
 ---
 

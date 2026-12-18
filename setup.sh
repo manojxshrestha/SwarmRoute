@@ -4,7 +4,8 @@
 
 set -euo pipefail
 
-SWARM_DIR="$HOME/swarmroute"
+SWARM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SWARM_DIR"
 OPENCODE_CONFIG_DIR="$HOME/.config/opencode"
 OPENCODE_CONFIG="$OPENCODE_CONFIG_DIR/opencode.json"
 
@@ -71,10 +72,15 @@ log "Found $KEY_COUNT OpenRouter keys"
 # 7. Set SWARM_FREE_ONLY=false for paid models (optional)
 # sed -i 's/SWARM_FREE_ONLY=true/SWARM_FREE_ONLY=false/' "$SWARM_DIR/.env"
 
+CLIENT_KEY=$(PYTHONPATH="$SWARM_DIR" python -c "
+from config import get_settings
+print(get_settings().swarm_client_api_key or 'local-client-key')
+")
+
 # 8. Create OpenCode config
 log "Creating OpenCode config..."
 mkdir -p "$OPENCODE_CONFIG_DIR"
-cat > "$OPENCODE_CONFIG" <<'EOF'
+cat > "$OPENCODE_CONFIG" <<EOF
 {
   "provider": {
     "swarmroute": {
@@ -82,7 +88,7 @@ cat > "$OPENCODE_CONFIG" <<'EOF'
       "name": "SwarmRoute",
       "options": {
         "baseURL": "http://127.0.0.1:20180/v1",
-        "apiKey": "local-client-key"
+        "apiKey": "$CLIENT_KEY"
       },
       "models": {
         "auto": { "name": "🤖 SwarmRoute Auto" },
@@ -122,7 +128,7 @@ fi
 # 10. Test chat
 log "Testing chat completion..."
 RESPONSE=$(curl -sf -X POST http://127.0.0.1:20180/v1/chat/completions \
-  -H "Authorization: Bearer local-client-key" \
+  -H "Authorization: Bearer $CLIENT_KEY" \
   -H "Content-Type: application/json" \
   -d '{"model": "auto", "messages": [{"role": "user", "content": "Hello"}], "stream": false}' \
   | jq -r '.choices[0].message.content // .error.message')

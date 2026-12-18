@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
+import time
 from typing import Any
 
 import httpx
@@ -105,30 +107,65 @@ class OpenRouterProvider(Provider):
     def current_client(self) -> httpx.AsyncClient:
         return self.clients[self._current_key_index]
 
-    def _rotate_key(self) -> bool:
-        """
-        Rotate to the next available key.
-        Returns True if rotation succeeded, False if all keys exhausted.
-        """
-        import time
-        now = time.time()
+    @property
+    def current_key_index(self) -> int:
+        return self._current_key_index
 
-        # Find next non-cooling key
-        for i in range(len(self.api_keys)):
-            next_idx = (self._current_key_index + 1 + i) % len(self.api_keys)
-            cooldown_until = self._key_cooldowns.get(next_idx, 0)
-            if cooldown_until <= now:
+    @property
+    def key_rotation_limit(self) -> int:
+        return len(self.api_keys)
+
+    def rotate_key(self, failed_key_index: int | None = None) -> bool:
+        """
+        Select the next usable key, avoiding the key that just failed.
+
+        Starting from the failed key (rather than the currently selected key)
+        makes concurrent requests safe: another request may already have moved
+        the pool forward while this request was still using the failed key.
+
+        Returns True if a usable key was selected, False if all are cooling.
+        """
+        if len(self.api_keys) <= 1:
+            return False
+
+        now = time.time()
+        # Another request may already have moved to a healthy key; keep it
+        # instead of rotating again for a stale error.
+        if (
+            failed_key_index is not None
+            and self._current_key_index != failed_key_index
+            and self._key_cooldowns.get(self._current_key_index, 0) <= now
+        ):
+            return True
+
+        start = self._current_key_index if failed_key_index is None else failed_key_index
+        exclude = start
+
+        for offset in range(1, len(self.api_keys) + 1):
+            next_idx = (start + offset) % len(self.api_keys)
+            if next_idx == exclude:
+                continue
+            if self._key_cooldowns.get(next_idx, 0) <= now:
                 self._current_key_index = next_idx
                 log.info("Rotated to OpenRouter key #%d", next_idx + 1)
                 return True
 
-        return False  # All keys in cooldown
+        return False  # All keys are in cooldown
 
     def set_key_cooldown(self, key_index: int, seconds: float) -> None:
         """Put a specific key in cooldown."""
-        import time
         self._key_cooldowns[key_index] = time.time() + seconds
         log.warning("OpenRouter key #%d cooled down for %.0fs", key_index + 1, seconds)
+
+    def key_rotation_wait_seconds(self) -> float | None:
+        """Seconds until the earliest cooled-down key becomes usable again."""
+        now = time.time()
+        waits = [until - now for until in self._key_cooldowns.values() if until > now]
+        if not waits:
+            return None
+        if len(waits) < len(self.api_keys):
+            return 0.0  # At least one key is already usable; no provider wait needed.
+        return max(1.0, min(waits))
 
     def clear_key_cooldown(self, key_index: int) -> None:
         """Clear cooldown for a specific key."""
@@ -259,6 +296,9 @@ class OpenRouterProvider(Provider):
         message = extract_error_message(body)
         lowered = message.lower()
         retry_after = parse_retry_after(headers)
+        if status == 429 and retry_after is None:
+            # OpenRouter often omits Retry-After and only sends the reset time.
+            retry_after = _rate_limit_reset_seconds(headers)
 
         if status == 401:
             return ProviderError(
@@ -508,6 +548,10 @@ def _looks_account_wide_rate_limit(lowered_message: str, body: Any) -> bool:
     # a provider/model being rate limited or overloaded without quota/account text.
     account_patterns = [
         "free-models-per-day",
+        "free-models-per-min",
+        "free-models-per-hour",
+        "free model requests",
+        "free model limit",
         "daily limit",
         "quota",
         "account limit",
@@ -532,12 +576,41 @@ def _looks_account_wide_rate_limit(lowered_message: str, body: Any) -> bool:
         if isinstance(error, dict):
             code = str(error.get("code") or "").lower()
             metadata = error.get("metadata") if isinstance(error.get("metadata"), dict) else {}
+        limit_source = str(metadata.get("limit_source") or "").lower()
+        if any(p in limit_source for p in ("free_tier", "account", "api_key", "key_")):
+            return True
         if code in {"rate_limit_exceeded", "insufficient_quota", "insufficient_credits"}:
             raw = str(metadata.get("raw") or "").lower()
             if any(p in raw for p in account_patterns):
                 return True
 
     return False
+
+
+def _rate_limit_reset_seconds(headers: dict[str, str]) -> int | None:
+    """Seconds until X-RateLimit-Reset (epoch ms, epoch seconds, or delay)."""
+    raw_value: str | None = None
+    for key, value in headers.items():
+        if key.lower() in {"x-ratelimit-reset", "ratelimit-reset"}:
+            raw_value = value
+            break
+    if raw_value is None:
+        return None
+    try:
+        raw = float(str(raw_value).strip())
+    except (TypeError, ValueError):
+        return None
+
+    now = time.time()
+    if raw > 1e11:  # epoch milliseconds
+        seconds = raw / 1000.0 - now
+    elif raw > 1e9:  # epoch seconds
+        seconds = raw - now
+    else:  # already a relative delay
+        seconds = raw
+    if seconds <= 0:
+        return None
+    return max(1, int(math.ceil(seconds)))
 
 
 def _looks_provider_wide_outage(lowered_message: str) -> bool:
