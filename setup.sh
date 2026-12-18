@@ -34,10 +34,18 @@ if [[ -z "$PYTHON_BIN" ]]; then
     exit 1
 fi
 
-# 3. Create venv if needed
-if [[ ! -d "$SWARM_DIR/.venv" ]]; then
+# 3. Create or repair virtual environment
+if [[ ! -f "$SWARM_DIR/.venv/bin/activate" ]]; then
     log "Creating virtual environment..."
+
+    rm -rf "$SWARM_DIR/.venv"
+
     "$PYTHON_BIN" -m venv "$SWARM_DIR/.venv"
+
+    if [[ ! -f "$SWARM_DIR/.venv/bin/activate" ]]; then
+        err "Virtual environment creation failed."
+        exit 1
+    fi
 fi
 
 # 4. Install dependencies
