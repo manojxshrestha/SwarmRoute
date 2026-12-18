@@ -24,15 +24,15 @@
 ## Architecture & Model Selection
 
 <p align="center">
-  <img src="assets/provider.png" alt="Architecture" width="600">
+  <img src="assets/provider.png" alt="OpenCode integration screenshot" width="600">
   <br>
-  <em>Architecture: OpenCode → SwarmRoute → Free Model Providers</em>
+  <em>OpenCode integration: select SwarmRoute as a provider</em>
 </p>
 
 <p align="center">
-  <img src="assets/models.png" alt="Model Selection" width="600">
+  <img src="assets/models.png" alt="OpenCode model picker screenshot" width="600">
   <br>
-  <em>Model Selection: auto / swarm / explicit with key rotation</em>
+  <em>OpenCode model picker: older example screenshot; live models are discovered from configured providers</em>
 </p>
 
 ---
@@ -43,29 +43,40 @@
 
 ```mermaid
 flowchart LR
-    subgraph Client
-        OC[OpenCode\nClient]
-    end
-    
-    subgraph Gateway
-        SR[SwarmRoute\nlocalhost:20180]
-        KB[(Key Pool\nPriority Order)]
-        MS[(Model Stats\nSQLite)]
-    end
-    
-    subgraph Provider
-        OR[Free-tier providers\nOpenRouter · Requesty · Gemini\nGroq · Cloudflare · Vaaya · Zabio]
+    subgraph Client["Client"]
+        OC["OpenCode Client"]
     end
 
-    OC <-- HTTP/SSE --> SR
-    SR --> KB
+    subgraph Gateway["SwarmRoute · localhost:20180"]
+        SR["Router<br/>free-only filter · quality/reliability ranking"]
+        ORK[("OpenRouter Key Pool<br/>multi-key rotation")]
+        MS[("SQLite Stats<br/>latency · success · cooldowns")]
+    end
+
+    subgraph Providers["Free-tier providers (verified free chat models)"]
+        ORP["OpenRouter"]
+        REQ["Requesty"]
+        GEM["Gemini"]
+        GRQ["Groq"]
+        CF["Cloudflare Workers AI"]
+        VAA["Vaaya"]
+        ZAB["Zabio"]
+    end
+
+    OC <-->|"HTTP / SSE"| SR
     SR --> MS
-    SR <-- HTTPS --> OR
-    
+    SR -->|OpenRouter| ORK
+    ORK -->|HTTPS| ORP
+    SR -->|HTTPS| REQ
+    SR -->|HTTPS| GEM
+    SR -->|HTTPS| GRQ
+    SR -->|HTTPS| CF
+    SR -->|HTTPS| VAA
+    SR -->|HTTPS| ZAB
+
     style SR fill:#e8f5e9,stroke:#2e7d32
-    style KB fill:#fff3e0,stroke:#ef6c00
+    style ORK fill:#fff3e0,stroke:#ef6c00
     style MS fill:#e3f2fd,stroke:#1565c0
-    style OR fill:#fce4ec,stroke:#c2185b
 ```
 
 **OpenCode never sees your provider API keys.** It only talks to SwarmRoute with a simple local client key.
