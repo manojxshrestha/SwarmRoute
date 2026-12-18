@@ -121,6 +121,21 @@ chmod +x setup.sh
 ./setup.sh
 ```
 
+### Development (manual run without setup.sh)
+```bash
+# Create and activate virtual environment
+python3 -m venv .venv
+source .venv/bin/activate
+
+# Install dependencies
+pip install -r requirements.txt
+
+# Run server manually
+python -m core.swarmroute
+# or
+uvicorn core.swarmroute:app --host 127.0.0.1 --port 20180
+```
+
 ### 2. Add Provider Keys
 Edit `.env` with your keys (numbered format for **all providers**, priority order):
 ```bash
@@ -172,26 +187,6 @@ Starts SwarmRoute on `http://127.0.0.1:20180/v1` and generates OpenCode config.
 opencode
 # Select provider: SwarmRoute
 # Choose model: auto / swarm / or specific model
-```
-
----
-
-## Development
-
-For manual development without `setup.sh`:
-
-```bash
-# Create and activate virtual environment
-python3 -m venv .venv
-source .venv/bin/activate
-
-# Install dependencies
-pip install -r requirements.txt
-
-# Run server manually
-python -m core.swarmroute
-# or
-uvicorn core.swarmroute:app --host 127.0.0.1 --port 20180
 ```
 
 ---
